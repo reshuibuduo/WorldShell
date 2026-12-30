@@ -27,7 +27,7 @@ All evaluations run strictly without privileged simulator state (calibrated RGB-
 | **LADDER SimplerEnv-Long** (54 tasks, 1,296 eps) | `WorldShell v4` (100% local `Qwen4-35B-A3B-FP8`, `95.4%` pure-text, 52/54 unseen) | **`38.3 ± 2.7%`** (`#3` overall, `#1` local; `83.7%` recovery) | **`\$0.00`** (vs `GPT-Policy \$5,004`) |
 | **DexArena NutBoltLong** (58-DoF dual Sharpa hands, 50 eps) | `WorldShell v3.1 / v4` (official 6 RL/VLA baselines all `0/50`) | `16.0%` native (`8/50`) / `4.0%` dual-verified (`2/50`) | `\$0.55` (`v4`, `-69%` vs `v3.1`) |
 
-*Live evaluation logs & videos (results-only):* [2009YU/WorldShell-v4-SimplerEnv54](https://huggingface.co/datasets/2009YU/WorldShell-v4-SimplerEnv54) · [2009YU/WorldShell-LADDER-Lite](https://huggingface.co/datasets/2009YU/WorldShell-LADDER-Lite) · [LADDER PR #43](https://github.com/insait-institute/ladder/pull/43).
+*Live evaluation logs & videos (results-only):* [2009YU/WorldShell-v4-SimplerEnv54](https://huggingface.co/datasets/2009YU/WorldShell-v4-SimplerEnv54) · [LADDER PR #44 (Full SimplerEnv-Long)](https://github.com/insait-institute/ladder/pull/44) · [2009YU/WorldShell-LADDER-Lite](https://huggingface.co/datasets/2009YU/WorldShell-LADDER-Lite) · [LADDER PR #43 (LADDER-Lite)](https://github.com/insait-institute/ladder/pull/43).
 
 ![WorldShell v4 58-DoF Bimanual Assembly Storyboard](assets/worldshell_dexarena_storyboard.png)
 
