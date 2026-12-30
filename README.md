@@ -12,6 +12,8 @@
 
 Whenever the model reports low confidence (`conf < 0.72`) or real physical telemetry flags a tracking block, 3D spill, or premature `done`, the tool layer opens **one** annotated local visual frame. Vision inspects the projected overlay (`#DOM` markers, `X_cmd`, `O_ee`) and emits a structured `cli_patch` that reverse-mutates the active shell—updating target anchor offsets, velocity/clearance guardrails, entity constraints, active verbs, and temporary aliases—then immediately evicts the image from context.
 
+In **`WorldShell v5.1`**, manipulation is preceded by an explicit **Phase-0 Environment & Task Probe**: the robot inspects embodiment limits, performs non-contact `eye_in_hand` wrist RGB-D hover scans (`+14.5 cm`) over wide/hollow vessels or recessed mechanisms to measure 3D physical factors (`span_fit`, `cavity_drop_m`, `.rim` / `.free_slot` / `.cavity` sub-anchors), and synthesizes a task-grounded **Base CLI** out of `;`-composable **Fundamental CLI Atomic Units** (`jaw_unit`, `pose_unit`, `wrist_unit`, `compliance_unit`, `sense_unit`, `base_unit`) plus a self-growing class/verb ontology (`def_class`, `def_cli`).
+
 ```mermaid
 flowchart LR
   A["Pure-Text CLI Turn<br/>cmd | conf=0.xx (0 imgs)"] --> B{"Tool-Side Gate<br/>VisionGatePolicy"}
@@ -76,8 +78,8 @@ worldshell summarize --results results/         # Print reproduction scorecard w
 ## Repository Map & Documentation
 
 - **[Architecture & Design Rationale (`docs/architecture.md`)](docs/architecture.md)** — Why compile physical control into a pure-text shell, how bidirectional `Vis2CLI` closes the loop, and the OS-level failure modes we hit and fixed.
-- **[Protocol & Configuration Reference (`docs/reference/esh_vec_protocol.md`)](docs/reference/esh_vec_protocol.md)** — Full `esh-vec v4.1` verb specification, `cli_patch` JSON schema, and environment variables.
-- **`worldshell/core/`** — `vis2cli_engine.py`, `llm_clients.py`, `motion_math.py`.
+- **[Protocol & Configuration Reference (`docs/reference/esh_vec_protocol.md`)](docs/reference/esh_vec_protocol.md)** — Full `esh-vec v5.1` atomic-unit & vector verb specification, `cli_patch` JSON schema, and environment variables.
+- **`worldshell/core/`** — `cli_ontology.py` (Phase-0 physical factors, atomic units, self-growing ontology), `vis2cli_engine.py`, `llm_clients.py`, `motion_math.py`.
 - **`worldshell/hal/`** — Non-privileged RGB-D + proprioception HALs for MuJoCo/`robosuite` (`LIBERO`, `RoboCasa365`) and PyBullet (`CALVIN`).
 - **`worldshell/agents/`** — Unified agents for LADDER, DexArena 58-DoF hands, articulated/mobile benchmarks, and continuum liquid/cloth physics lab.
 

@@ -352,12 +352,25 @@ class CalvinHAL(BaseManipulatorHAL):
             "blocked": track_err > 0.042,
         }
 
-    def actuate_gripper(self, close: bool, steps: int = 12) -> Dict[str, Any]:
-        self._gripper_closed_state = bool(close)
-        for _ in range(steps):
-            if self.is_done_budget():
-                break
-            self._step_rel(np.zeros(3), np.zeros(3), close)
+    def actuate_gripper(self, close: bool, steps: int = 12, target_width: Optional[float] = None) -> Dict[str, Any]:
+        if target_width is not None:
+            tw = float(np.clip(target_width, 0.0, 0.08))
+            for _ in range(max(4, steps)):
+                if self.is_done_budget():
+                    break
+                w_c = float(self._last_obs["robot_obs"][6])
+                if abs(w_c - tw) <= 0.0055:
+                    break
+                cmd_close = w_c > tw
+                self._gripper_closed_state = bool(cmd_close)
+                self._step_rel(np.zeros(3), np.zeros(3), cmd_close)
+            close = tw < 0.010
+        else:
+            self._gripper_closed_state = bool(close)
+            for _ in range(steps):
+                if self.is_done_budget():
+                    break
+                self._step_rel(np.zeros(3), np.zeros(3), close)
         width = float(self._last_obs["robot_obs"][6])
         holding = bool(close and (0.0075 < width < 0.0765))
         return {"span_m": width, "holding": holding, "closed": close}

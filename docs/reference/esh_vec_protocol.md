@@ -1,16 +1,31 @@
-# `esh-vec v4.1` Protocol & Configuration Reference
+# `esh-vec v5.1` Protocol, Atomic Units & Self-Growing Ontology Reference
 
-This reference lists the universal CLI verbs, confidence syntax, `Vis2CLI` `cli_patch` schema, and environment variables implemented across `worldshell/core/vis2cli_engine.py`, `worldshell/agents/worldshell_v4_ladder_agent.py`, and `worldshell/agents/worldshell_v4_universal_agent.py`.
+This reference lists the Phase-0 Base CLI lifecycle, Tier-0 Fundamental CLI Atomic Units, Multi-Factor CLI Class Table, Tier-1 Motion-Vector Verbs, `Vis2CLI` `cli_patch` schema, and environment variables implemented across `worldshell/core/cli_ontology.py`, `worldshell/core/vis2cli_engine.py`, `worldshell/agents/worldshell_v4_ladder_agent.py`, and `worldshell/agents/worldshell_v4_universal_agent.py`.
 
-## 1. Pure-Text Command Format
+## 1. Pure-Text Command & Pipeline Format
 
-Every routine CLI turn emits a single command line followed by a pipe-delimited confidence score in `[0.0, 1.0]`:
+Every routine CLI turn emits either a single command or a `;`-chained atomic-unit pipeline followed by a pipe-delimited confidence score in `[0.0, 1.0]`:
 
 ```text
-<verb> [positional_target] [--flag=value ...] | conf=0.xx
+<verb_or_unit> [target[.site]] [--flag=value ...] [; <unit_2> ...] | conf=0.xx
 ```
 
-## 2. Universal Motion-Vector Verbs (`esh-vec v4.1`)
+Addressable 3D geometric sub-anchors (`.site`): `.center`, `.rim` (thin-wall radial pinch for wide/hollow bowls, mugs, pots), `.handle`, `.cavity` (horizontal front insertion into drawers/microwaves/cabinets), `.free_slot` (lowest-Z unoccupied quadrant inside multi-object receptacles), and `.side`.
+
+## 2. Tier-0 Fundamental CLI Atomic Units & Self-Growth Meta-Units
+
+| Atomic Unit | Arguments & Flags | Behavior |
+|---|---|---|
+| `jaw_unit` | `[--state=open\|close] [--width=<0.00..0.08>] [--force=gentle\|firm\|max]` | Pre-shapes parallel-jaw aperture in metres or closes/opens with controlled force steps. |
+| `pose_unit` | `[--anchor=#id[.site]] [--rel=(dx,dy,dz)] [--offset=(ox,oy,oz)] [--approach=top\|front\|side] [--pitch=<deg>] [--roll=<deg>] [--yaw=<auto\|radial\|minor_axis\|deg>] [--speed=<m/s>] [--stiffness=soft\|med\|stiff]` | C2 SE(3) micro-trajectory relative to a 3D sub-anchor or current end-effector pose. |
+| `wrist_unit` | `[--dyaw=<deg>] [--dpitch=<deg>] [--droll=<deg>]` | Pure 3-axis wrist rotation around current TCP. |
+| `compliance_unit` | `--dir=(dx,dy,dz) --dist=<m> [--mode=hinge_arc\|linear_rail\|probe_contact] [--arc_deg=<deg>]` | Proprioceptive compliant motion tracking passive hinge deflection and probing escape tangents. |
+| `sense_unit` | `--target=#id [--cam=wrist\|global] [--hover=true\|false]` | Non-contact `eye_in_hand` wrist RGB-D or global depth factor & sub-anchor refresh. |
+| `base_unit` | `--to=#id [--standoff=0.65] \| --delta=(dx,dy,dyaw_deg)` | Mobile base standoff & heading alignment (`PandaOmron`). |
+| `def_class` | `<name> --base=<parent> [--grasp_site=rim\|center\|handle\|cavity\|free_slot] [--pre_jaw=<m>] [--approach=top\|front] [--compliance=...] [--keywords=k1,k2]` | Runtime self-growth of a multi-factor physical CLI class. |
+| `def_cli` | `<verb_name> --body="jaw_unit ... ; pose_unit --anchor=$target.rim ..."` | Runtime self-growth of a parameterized composite CLI verb (coordinate-free `--pos=` forbidden for persistence). |
+
+## 3. Tier-1 Class-Aware Motion-Vector Verbs & Seed Macros (`esh-vec v5.1`)
 
 | Verb | Arguments & Flags | Behavior |
 |---|---|---|
@@ -84,5 +99,6 @@ Local `Qwen4` vision returns normalized `[0..1000]` pixel coordinates (automatic
 | `WORLDSHELL_CONF_THRESHOLD` | `0.72` | Tool-side confidence threshold below which `VisionGatePolicy` opens 1 sparse frame. |
 | `WORLDSHELL_MAX_SPARSE` | `5` | Maximum runtime sparse visual calls per episode (excluding `t=0`). |
 | `WORLDSHELL_TELEMETRY` | `results/worldshell_v4_telemetry.jsonl` | Output path for per-episode JSONL telemetry. |
+| `WORLDSHELL_ONTOLOGY_PATH` | `/tmp/worldshell_cli_ontology_grown.json` | `flock`-protected JSON path persisting physically verified self-grown CLI classes & coordinate-free composite verbs. |
 | `OPENAI_API_KEY` | *(unset)* | Required only if `WORLDSHELL_VISION_BACKEND` uses frontier cloud API (`astra_*`). |
 | `CALVIN_ENV_ROOT` / `CALVIN_EVAL_DIR` | `/content/calvin_env` | Override local `calvin_env` and `calvin` evaluation directory paths. |

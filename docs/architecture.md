@@ -52,3 +52,25 @@ Zero-shot evaluation across `LIBERO-Long`, `CALVIN`, and `RoboCasa365` exposed t
 
 1. **45° third-person parallax on tight receptacles and recessed handles**: An external `agentview` camera sees only the outer front-top face of deep baskets, drawers, and cabinet doors. When the gripper reaches its `10–12 cm` pre-contact standoff (`pre`), `WorldShell v5` activates the robot's wrist RGB-D sensor (`robot0_eye_in_hand` / `GripperCamera`). Stage A locks onto protruding foreground point-cloud geometry directly beneath the fingers in 0 ms (`deproject_wrist_foreground`) with zero oblique parallax; Stage B triggers a close-up local `Qwen4` wrist `Vis2CLI` frame on articulated mechanisms (`handle`, `knob`, `button`, `switch`) or retry turns to refine the 3D contact point to sub-centimeter accuracy before closing the jaws.
 2. **Unknown hinge axes and rail misalignments during `pull_vec` / `push_vec`**: Without privileged simulator joint axes, pulling a hinged cabinet door, drop-down oven door, or off-axis drawer along a rigid straight line jams after a few centimeters. `_execute_compliant_articulation` divides each pull or closing push into compliant micro-segments, reads real proprioceptive end-effector displacement (`new_ee - seg_ee`), passively rotates the active pull tangent and wrist yaw along the natural hinge arc, and actively probes left/right/down/up/orthogonal escape tangents whenever linear progress stalls.
+
+## 6. `WorldShell v5.1`: Phase-0 Non-Contact Probing, Fundamental CLI Atomic Units, and Self-Growing Class Ontology
+
+Even with wrist alignment and compliant joints, a fixed table of coarse macro verbs (`grasp_vec #bowl`, `carry_vec --to=#basket`) hits a physical expressiveness ceiling. A 14 cm hollow bowl cannot fit inside an 8 cm parallel-jaw aperture across its centroid, and dropping a second object onto `#basket.center` bounces off the first item already sitting there. Treating every scene entity as a bare `(x, y, z)` point forces the model to discover geometric incompatibilities by colliding first.
+
+`WorldShell v5.1` (`worldshell/core/cli_ontology.py`) resolves this by introducing an explicit **Phase-0 Probe -> Form Base CLI -> Act** lifecycle built over three layers:
+
+```mermaid
+flowchart LR
+    P0A["Phase 0A: Global RGB-D + Embodiment Probe"] --> P0B["Phase 0B: Non-Contact Wrist Hover Scan (+14.5 cm)"]
+    P0B --> P0C["Phase 0C: Synthesize Task-Grounded Base CLI"]
+    P0C --> T0["Pure-Text CLI Execution (Atomic Units + Grown Verbs)"]
+    T0 -->|"Verified Grasp / Displacement"| PROM["Persist Coordinate-Free Grown Classes & CLI Verbs"]
+    T0 -->|"conf < 0.72 or Physical Anomaly"| V2C["Sparse Vis2CLI Reverse-Patch"]
+    V2C --> T0
+```
+
+First, **Phase 0 probes the environment and task before any manipulative contact begins**. After `t=0` RGB-D detection measures initial 3D extents, reachability (`reach_xy_m`), and hollow relief (`cavity_drop_m`, comparing outer-ring elevation against inner-core depth), the arm performs 1–2 fast **non-contact hover scans** (`+14.5 cm` above wide/hollow tabletop items or `13 cm` in front of recessed handles, `gripper_close=False`, zero disturbance). From the zero-parallax overhead wrist point cloud, `update_entity_from_wrist_probe` measures true diameters, cavity relief, and thin-wall rim points (`probed_rim_pos`). A single pure-text `Qwen4` Phase-0 CLI Architect call (~120 ms, 0 images) then inspects the probed physical factors alongside the task instruction to assign physical classes (`rimmed_hollow`, `deep_receptacle`, `enclosed_cavity`, `prismatic_drawer`, `revolute_door_z/xy`) and synthesize task-adapted **Base CLI** commands before Turn 0 starts.
+
+Second, every high-level action decomposes into `;`-chainable **Tier-0 Fundamental CLI Atomic Units** (`jaw_unit`, `pose_unit`, `wrist_unit`, `compliance_unit`, `sense_unit`, `base_unit`) addressing explicit 3D sub-anchors (`.center`, `.rim`, `.handle`, `.cavity`, `.free_slot`, `.side`). Pre-shaping `jaw_unit --width=0.052` before descending onto `#black_bowl.rim` aligns the finger-sliding axis radially across the 1 cm wall on any robot base orientation (`compute_jaw_align_yaw`), while `.free_slot` evaluates four interior depth quadrants of a receptacle to place subsequent items into the lowest unoccupied valley.
+
+Third, the CLI ontology **grows at runtime without memorizing scene coordinates**. Both Phase-0 synthesis, sparse `Vis2CLI` visual audits, and pure-text runtime calls (`def_class`, `def_cli`) can register new physical archetypes and composite multi-unit verbs. `CLIOntologyEngine.promote_verified_growth` promotes a newly defined class or verb into persistent storage (`WORLDSHELL_ONTOLOGY_PATH`, protected by `flock`) only when its body contains zero hardcoded `--pos=(x,y,z)` literals and achieves a verified non-privileged physical transition (confirmed jaw hold or compliant joint displacement).

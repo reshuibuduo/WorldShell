@@ -181,6 +181,7 @@ class RobotSensorFrame:
         step_x = max(1, (ux2 - ux1) // 14)
         step_y = max(1, (uy2 - uy1) // 14)
         pts = []
+        fwd_tcp = self.ee_rot[:, 2]
         for v in range(uy1, uy2, step_y):
             for u in range(ux1, ux2, step_x):
                 z = float(self.wrist_depth[v, u])
@@ -188,6 +189,9 @@ class RobotSensorFrame:
                     continue
                 p3 = self.wrist_deproject_fn(u, v, z)
                 if p3 is not None and np.all(np.isfinite(p3)):
+                    rel_ee = p3 - self.ee_pos
+                    if float(np.dot(rel_ee, fwd_tcp)) < 0.024 and float(np.linalg.norm(rel_ee)) < 0.13:
+                        continue
                     pts.append(p3)
         if not pts:
             return None, None, {}
@@ -221,17 +225,19 @@ class RobotSensorFrame:
         H, W = self.wrist_depth.shape[:2]
         hint = np.asarray(target_hint_xyz, dtype=np.float64).reshape(3)
         pts = []
+        fwd_tcp = self.ee_rot[:, 2]
         stride = max(2, min(H, W) // 48)
         for v in range(int(H * 0.08), int(H * 0.92), stride):
             for u in range(int(W * 0.08), int(W * 0.92), stride):
                 z = float(self.wrist_depth[v, u])
-                if not np.isfinite(z) or z <= 0.035 or z > 0.48:
+                if not np.isfinite(z) or z <= 0.035 or z > 0.52:
                     continue
-                # Exclude the robot's own fingertips (within 3.5cm of TCP)
                 p3 = self.wrist_deproject_fn(u, v, z)
                 if p3 is None or not np.all(np.isfinite(p3)):
                     continue
-                if float(np.linalg.norm(p3 - self.ee_pos)) < 0.038:
+                # Exclude the robot's own gripper hand, knuckles & fingertips (behind or within +2.4cm of TCP)
+                rel_ee = p3 - self.ee_pos
+                if float(np.dot(rel_ee, fwd_tcp)) < 0.024 and float(np.linalg.norm(rel_ee)) < 0.13:
                     continue
                 pts.append(p3)
         if len(pts) < 20:
@@ -316,8 +322,8 @@ class BaseManipulatorHAL:
         """Smooth C2 minimum-jerk trajectory execution toward (target_pos, target_rot) with real tracking-error telemetry."""
         raise NotImplementedError
 
-    def actuate_gripper(self, close: bool, steps: int = 12) -> Dict[str, Any]:
-        """Hold current pose while opening or closing parallel jaws; returns grasp contact/width info."""
+    def actuate_gripper(self, close: bool, steps: int = 12, target_width: Optional[float] = None) -> Dict[str, Any]:
+        """Hold current pose while opening, closing, or pre-shaping parallel jaws to `target_width` metres."""
         raise NotImplementedError
 
     def step_mobile_base(self, dx: float, dy: float, dyaw_rad: float, max_steps: int = 40) -> Dict[str, Any]:

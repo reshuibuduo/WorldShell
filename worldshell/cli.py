@@ -138,7 +138,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if s == "calvin":
             py = _find_suite_python("calvin", ws)
             cmd = [py, str(REPO_ROOT / "worldshell/hal/hal_calvin.py")]
-            env = {**os.environ, "MPLBACKEND": "Agg", "PYTHONPATH": str(REPO_ROOT)}
+            env = {k: v for k, v in os.environ.items() if k != "MUJOCO_GL"}
+            env.update({"MPLBACKEND": "Agg", "PYTHONPATH": str(REPO_ROOT)})
         else:
             py = _find_suite_python("libero-long" if s == "libero" else "robocasa365", ws)
             cmd = [py, str(REPO_ROOT / "worldshell/hal/hal_robosuite.py"), "--verify-geom", s]
@@ -180,6 +181,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
     env["CLI_LLM_BASE_URL"] = vllm_url
     env["CLI_LLM_MODEL"] = args.served_name
     env["MPLBACKEND"] = "Agg"
+    env.setdefault("WORLDSHELL_ONTOLOGY_PATH", str(out_dir / "worldshell_grown_ontology.json"))
 
     suite = args.suite
     if suite == "simpler54":
@@ -213,6 +215,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
             "--vllm_url", vllm_url,
         ]
     elif suite == "calvin":
+        env.pop("MUJOCO_GL", None)
         py = _find_suite_python("calvin", ws)
         cmd = [
             py, str(REPO_ROOT / "scripts/run_ws_v4_calvin.py"),

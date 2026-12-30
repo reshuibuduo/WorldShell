@@ -428,17 +428,31 @@ class RobosuiteHAL(BaseManipulatorHAL):
             "blocked": blocked,
         }
 
-    def actuate_gripper(self, close: bool, steps: int = 14) -> Dict[str, Any]:
-        self._gripper_closed_state = bool(close)
-        for _ in range(steps):
-            if self.is_done_budget():
-                break
-            act = self._build_action(np.zeros(3), np.zeros(3), close)
-            self._step_env(act)
+    def actuate_gripper(self, close: bool, steps: int = 14, target_width: Optional[float] = None) -> Dict[str, Any]:
+        if target_width is not None:
+            tw = float(np.clip(target_width, 0.0, 0.08))
+            for _ in range(max(4, steps)):
+                if self.is_done_budget():
+                    break
+                gq_c = np.asarray(self._last_obs.get("robot0_gripper_qpos", [0.04, -0.04]), dtype=np.float64)
+                sp_c = float(np.sum(np.abs(gq_c[:2]))) if len(gq_c) >= 2 else float(abs(gq_c[0]) * 2.0)
+                if abs(sp_c - tw) <= 0.0055:
+                    break
+                cmd_close = sp_c > tw
+                self._gripper_closed_state = bool(cmd_close)
+                self._step_env(self._build_action(np.zeros(3), np.zeros(3), cmd_close))
+            close = tw < 0.010
+        else:
+            self._gripper_closed_state = bool(close)
+            for _ in range(steps):
+                if self.is_done_budget():
+                    break
+                act = self._build_action(np.zeros(3), np.zeros(3), close)
+                self._step_env(act)
         gq = np.asarray(self._last_obs.get("robot0_gripper_qpos", [0.04, -0.04]), dtype=np.float64)
         span = float(np.sum(np.abs(gq[:2]))) if len(gq) >= 2 else float(abs(gq[0]) * 2.0)
-        # Holding invariant: empty closed Panda jaws settle to 0.002-0.005m; real objects hold jaws >0.0075m apart
-        holding = bool(close and (0.0075 < span < 0.0765))
+        # Holding invariant: empty closed Panda jaws settle to ~0.0022m; thin 4-6mm bowl rims & objects hold jaws >0.0038m apart
+        holding = bool(close and (0.0038 < span < 0.0765))
         return {"span_m": span, "holding": holding, "closed": close}
 
     def step_mobile_base(self, dx: float, dy: float, dyaw_rad: float, max_steps: int = 45) -> Dict[str, Any]:
