@@ -244,12 +244,15 @@ def cmd_eval(args: argparse.Namespace) -> int:
             "--vllm_url", vllm_url,
         ]
     elif suite == "dexarena":
+        n_dex = int(args.episodes or 50)
         py = _find_suite_python("dexarena", ws)
         cmd = [
             py, str(REPO_ROOT / "worldshell/agents/worldshell_v4_dex_agent.py"),
-            "--n_eps", str(args.episodes or 50),
-            "--out_jsonl", str(out_dir / "worldshell_v4_dex50.jsonl"),
-            "--video_dir", str(out_dir / "worldshell_v4_dex50_videos"),
+            "--seeds", f"0-{max(0, n_dex - 1)}",
+            "--workers", str(args.workers),
+            "--vision_backend", args.vision_backend,
+            "--out_jsonl", str(out_dir / "worldshell_v5_dex50.jsonl"),
+            "--video_dir", str(out_dir / "worldshell_v5_dex50_videos"),
         ]
     elif suite == "continuum":
         cmd = [sys.executable, str(REPO_ROOT / "worldshell/agents/continuum_cli_lab.py")]
