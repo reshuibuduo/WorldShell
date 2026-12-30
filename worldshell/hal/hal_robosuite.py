@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""hal_robosuite.py - Non-privileged MuJoCo/robosuite HAL for BOTH LIBERO-Long (`robosuite==1.4.1`)
+and RoboCasa365 (`robosuite==1.5.2`, PandaOmron mobile kitchen manipulator).
+
+Strictly uses ONLY robot camera RGB-D + camera intrinsics/extrinsics (`robosuite.utils.camera_utils`)
+and robot proprioception (`robot0_eef_pos`, `robot0_eef_quat`, `robot0_gripper_qpos`, `robot0_base_pos`).
+ZERO privileged object poses or simulator entity states are ever accessed!
+"""
+import math
+import os
+import sys
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from hal_base import BaseManipulatorHAL, RobotSensorFrame, min_jerk_scalar
+
+
+def _quat_xyzw_to_rot(q: np.ndarray) -> np.ndarray:
+    """robosuite stores eef_quat in [x, y, z, w] order."""
+    q = np.asarray(q, dtype=np.float64).reshape(4)
+    if np.linalg.norm(q) < 1e-8:
+        return np.eye(3)
+    return Rotation.from_quat(q).as_matrix()
+
+
+def _rot_err_axis_angle(R_des: np.ndarray, R_cur: np.ndarray) -> np.ndarray:
+    """Compute world-frame axis-angle rotation vector needed to go from R_cur -> R_des."""
+    R_diff = R_des @ R_cur.T
+    return Rotation.from_matrix(R_diff).as_rotvec()
+
+
+class RobosuiteHAL(BaseManipulatorHAL):
+    """Unified non-privileged HAL for LIBERO (fixed Franka) and RoboCasa365 (PandaOmron mobile base)."""
+
+    def __init__(
+        self,
+        env: Any,
+        suite_name: str = "libero",
+        camera_name: str = "agentview",
+        wrist_camera_name: str = "robot0_eye_in_hand",
+        max_steps: int = 600,
+        flip_vertical: bool = True,
+        record_frames: bool = False,
+        record_stride: int = 4,
+    ) -> None:
+        self.env = env
+        self.suite_name = suite_name
+        self.camera_name = camera_name
+        self.wrist_camera_name = wrist_camera_name
+        self.max_steps = int(max_steps)
+        self.flip_vertical = bool(flip_vertical)
+        self.record_frames = bool(record_frames)
+        self.record_stride = max(1, int(record_stride))
+        self.recorded_rgb: List[np.ndarray] = []
+
+        # Unwrap sim and detect action dimension / mobile base dynamically from robot spec
+        self._base_env = getattr(env, "env", env)
+        self.sim = self._base_env.sim
+        self.action_dim = int(getattr(self._base_env, "action_dim", 7))
+        self.has_mobile_base = self.action_dim >= 11
+
+        self.steps_used = 0
+        self._last_obs: Dict[str, Any] = {}
+        self._ee_traj: List[np.ndarray] = []
+        self._gripper_closed_state = False
+
+        # Detect camera key names cleanly
+        self._cam_rgb_key = f"{camera_name}_image"
+        self._cam_depth_key = f"{camera_name}_depth"
+        self._wrist_rgb_key = f"{wrist_camera_name}_image"
+
+        # Default top-down orientation (recorded at reset!)
+        self.default_top_rot = np.array([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]], dtype=np.float64)
+
+    def bind_initial_obs(self, obs: Dict[str, Any]) -> None:
+        self._last_obs = obs
+        self.steps_used = 0
+        self.recorded_rgb = []
+        self._ee_traj = []
+
+        # Auto-resolve camera name if RoboCasa uses robot0_agentview_left / right
+        if self._cam_rgb_key not in obs:
+            for cand in [
+                "agentview",
+                "robot0_agentview_left",
+                "robot0_agentview_right",
+                "robot0_agentview_center",
+            ]:
+                if f"{cand}_image" in obs:
+                    self.camera_name = cand
+                    self._cam_rgb_key = f"{cand}_image"
+                    self._cam_depth_key = f"{cand}_depth"
+                    break
+
+        if "robot0_eef_quat" in obs:
+            self.default_top_rot = _quat_xyzw_to_rot(obs["robot0_eef_quat"])
+        self._maybe_record(obs, force=True)
+
+    def _maybe_record(self, obs: Dict[str, Any], force: bool = False) -> None:
+        if not self.record_frames:
+            return
+        if not force and (self.steps_used % self.record_stride != 0):
+            return
+        rgb = obs.get(self._cam_rgb_key)
+        if rgb is None:
+            return
+        img = np.asarray(rgb, dtype=np.uint8)
+        if self.flip_vertical:
+            img = img[::-1].copy()
+        self.recorded_rgb.append(img)
+
+    def _get_camera_matrices(self, H: int, W: int) -> Tuple[np.ndarray, np.ndarray]:
+        import robosuite.utils.camera_utils as cu
+
+        K = np.asarray(cu.get_camera_intrinsic_matrix(self.sim, self.camera_name, H, W), dtype=np.float64)
+        # robosuite get_camera_extrinsic_matrix returns T_world_cam (OpenCV convention: +X right, +Y down, +Z forward)
+        T_world_cam = np.asarray(cu.get_camera_extrinsic_matrix(self.sim, self.camera_name), dtype=np.float64)
+        return K, T_world_cam
+
+    def get_frame(self) -> RobotSensorFrame:
+        import robosuite.utils.camera_utils as cu
+
+        obs = self._last_obs
+        raw_rgb = np.asarray(obs[self._cam_rgb_key], dtype=np.uint8)
+        raw_depth_buf = obs.get(self._cam_depth_key)
+        if raw_depth_buf is None:
+            # Render depth directly from camera if env wrapper omitted it
+            _, raw_depth_buf = self.sim.render(
+                width=raw_rgb.shape[1],
+                height=raw_rgb.shape[0],
+                camera_name=self.camera_name,
+                depth=True,
+            )
+        raw_depth_buf = np.asarray(raw_depth_buf, dtype=np.float32)
+        if raw_depth_buf.ndim == 3:
+            raw_depth_buf = raw_depth_buf[:, :, 0]
+        metric_depth = np.asarray(cu.get_real_depth_map(self.sim, raw_depth_buf), dtype=np.float32)
+        if metric_depth.ndim == 3:
+            metric_depth = metric_depth[:, :, 0]
+
+        if self.flip_vertical:
+            rgb = raw_rgb[::-1].copy()
+            depth = metric_depth[::-1].copy()
+        else:
+            rgb = raw_rgb.copy()
+            depth = metric_depth.copy()
+
+        H, W = rgb.shape[:2]
+        K, T_world_cam = self._get_camera_matrices(H, W)
+        T_cam_world = np.linalg.inv(T_world_cam)
+        fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
+
+        def deproject_fn(u: int, v: int, z: float) -> Optional[np.ndarray]:
+            if not np.isfinite(z) or z <= 0.05:
+                return None
+            # After vertical flip, image pixel (u, v) matches standard OpenCV top-left (u right, v down)
+            # robosuite camera_utils intrinsic & extrinsic follow OpenCV (+X right, +Y down, +Z forward)
+            # with v=0 at TOP of flipped image!
+            x_c = (float(u) - cx) * z / fx
+            y_c = (float(v) - cy) * z / fy
+            p_cam = np.array([x_c, y_c, z, 1.0], dtype=np.float64)
+            p_world = T_world_cam @ p_cam
+            return p_world[:3]
+
+        def project_fn(world_xyz: np.ndarray) -> Optional[Tuple[int, int]]:
+            p_w = np.array([world_xyz[0], world_xyz[1], world_xyz[2], 1.0], dtype=np.float64)
+            p_c = T_cam_world @ p_w
+            if p_c[2] <= 0.05:
+                return None
+            u = int(round(fx * (p_c[0] / p_c[2]) + cx))
+            v = int(round(fy * (p_c[1] / p_c[2]) + cy))
+            if 0 <= u < W and 0 <= v < H:
+                return (u, v)
+            return None
+
+        ee_pos = np.asarray(obs["robot0_eef_pos"], dtype=np.float64).reshape(3)
+        ee_rot = _quat_xyzw_to_rot(obs["robot0_eef_quat"])
+
+        gq = np.asarray(obs.get("robot0_gripper_qpos", [0.04, -0.04]), dtype=np.float64)
+        # Panda parallel jaw span: ~0.08m fully open, ~0.0m closed
+        span = float(np.sum(np.abs(gq[:2]))) if len(gq) >= 2 else float(abs(gq[0]) * 2.0)
+        grip_open = float(np.clip(span / 0.08, 0.0, 1.0))
+
+        wrist_rgb = None
+        if self._wrist_rgb_key in obs:
+            wimg = np.asarray(obs[self._wrist_rgb_key], dtype=np.uint8)
+            wrist_rgb = wimg[::-1].copy() if self.flip_vertical else wimg.copy()
+
+        base_pos = None
+        base_yaw = 0.0
+        if "robot0_base_pos" in obs:
+            base_pos = np.asarray(obs["robot0_base_pos"], dtype=np.float64).reshape(3)
+        if "robot0_base_quat" in obs:
+            R_b = _quat_xyzw_to_rot(obs["robot0_base_quat"])
+            base_yaw = float(np.arctan2(R_b[1, 0], R_b[0, 0]))
+
+        return RobotSensorFrame(
+            rgb=rgb,
+            depth=depth,
+            ee_pos=ee_pos,
+            ee_rot=ee_rot,
+            gripper_open=grip_open,
+            deproject_fn=deproject_fn,
+            project_fn=project_fn,
+            wrist_rgb=wrist_rgb,
+            base_pos=base_pos,
+            base_yaw=base_yaw,
+        )
+
+    def _build_action(
+        self,
+        dpos: np.ndarray,
+        drot: np.ndarray,
+        gripper_close: bool,
+        base_cmd: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
+        act = np.zeros(self.action_dim, dtype=np.float64)
+        act[0:3] = np.clip(dpos, -1.0, 1.0)
+        act[3:6] = np.clip(drot, -1.0, 1.0)
+        # In robosuite OSC_POSE (both LIBERO 1.4 and RoboCasa 1.5), gripper=+1 closes, -1 opens
+        act[6] = 1.0 if gripper_close else -1.0
+        if self.has_mobile_base and self.action_dim >= 12:
+            # PandaOmron RoboCasa action: [arm(6), grip(1), base(3: vx, vy, vyaw), torso(1), base_mode(1)]
+            # base_mode = -1 keeps arm control active & base stationary; +1 activates base driving
+            if base_cmd is not None:
+                act[7:10] = np.clip(base_cmd[:3], -1.0, 1.0)
+                act[-1] = 1.0
+            else:
+                act[7:10] = 0.0
+                act[-1] = -1.0
+        elif self.has_mobile_base and self.action_dim == 11:
+            if base_cmd is not None:
+                act[7:10] = np.clip(base_cmd[:3], -1.0, 1.0)
+                act[10] = 1.0
+            else:
+                act[7:10] = 0.0
+                act[10] = -1.0
+        return act
+
+    def _step_env(self, action: np.ndarray) -> Dict[str, Any]:
+        res = self.env.step(action)
+        obs = res[0]
+        self._last_obs = obs
+        self.steps_used += 1
+        if "robot0_eef_pos" in obs:
+            self._ee_traj.append(np.asarray(obs["robot0_eef_pos"], dtype=np.float64).copy())
+        self._maybe_record(obs, force=False)
+        return obs
+
+    def step_cartesian(
+        self,
+        target_pos: np.ndarray,
+        target_rot: Optional[np.ndarray],
+        gripper_close: bool,
+        max_substeps: int = 32,
+        pos_tol: float = 0.012,
+        rot_tol_rad: float = 0.14,
+        vel_limit: float = 0.25,
+    ) -> Dict[str, Any]:
+        self._gripper_closed_state = bool(gripper_close)
+        start_pos = np.asarray(self._last_obs["robot0_eef_pos"], dtype=np.float64).reshape(3)
+        start_rot = _quat_xyzw_to_rot(self._last_obs["robot0_eef_quat"])
+        target_pos = np.asarray(target_pos, dtype=np.float64).reshape(3)
+        if target_rot is None:
+            target_rot = start_rot
+
+        dist_total = float(np.linalg.norm(target_pos - start_pos))
+        # Compute smooth C2 minimum-jerk segment count based on distance and speed
+        est_steps = int(math.ceil(dist_total / max(0.012, vel_limit / self.control_hz)))
+        n_traj = max(6, min(max_substeps - 6, est_steps + 2))
+
+        R_rel = target_rot @ start_rot.T
+        rel_rv = Rotation.from_matrix(R_rel).as_rotvec()
+
+        # Gain calibrated for robosuite OSC_POSE (output_max = 0.05m/step, rot_max = 0.5 rad/step)
+        kp_pos = 14.0
+        kp_rot = 2.2
+        steps_taken = 0
+        stuck_count = 0
+        prev_pos = start_pos.copy()
+
+        for k in range(max_substeps):
+            if self.is_done_budget():
+                break
+            cur_pos = np.asarray(self._last_obs["robot0_eef_pos"], dtype=np.float64).reshape(3)
+            cur_rot = _quat_xyzw_to_rot(self._last_obs["robot0_eef_quat"])
+
+            pos_err_final = target_pos - cur_pos
+            rot_err_final = _rot_err_axis_angle(target_rot, cur_rot)
+            if np.linalg.norm(pos_err_final) <= pos_tol and np.linalg.norm(rot_err_final) <= rot_tol_rad:
+                break
+
+            if k < n_traj:
+                s = min_jerk_scalar((k + 1) / float(n_traj))
+                wp_pos = start_pos + s * (target_pos - start_pos)
+                wp_rot = Rotation.from_rotvec(s * rel_rv).as_matrix() @ start_rot
+            else:
+                wp_pos = target_pos
+                wp_rot = target_rot
+
+            dpos = kp_pos * (wp_pos - cur_pos)
+            # Cap per-step normalized speed when vel_limit is reduced by Vis2CLI guardrails
+            max_norm = float(np.clip(vel_limit / 0.25, 0.35, 1.0))
+            dn = float(np.linalg.norm(dpos))
+            if dn > max_norm:
+                dpos = dpos * (max_norm / dn)
+            drot = kp_rot * _rot_err_axis_angle(wp_rot, cur_rot)
+            act = self._build_action(dpos, drot, gripper_close)
+            self._step_env(act)
+            steps_taken += 1
+
+            new_pos = np.asarray(self._last_obs["robot0_eef_pos"], dtype=np.float64).reshape(3)
+            if k >= 6 and np.linalg.norm(new_pos - prev_pos) < 0.0012 and np.linalg.norm(target_pos - new_pos) > 0.025:
+                stuck_count += 1
+                if stuck_count >= 6:
+                    break
+            else:
+                stuck_count = 0
+            prev_pos = new_pos
+
+        final_pos = np.asarray(self._last_obs["robot0_eef_pos"], dtype=np.float64).reshape(3)
+        track_err = float(np.linalg.norm(target_pos - final_pos))
+        blocked = track_err > 0.042
+        return {
+            "steps": steps_taken,
+            "final_pos": final_pos,
+            "track_err": track_err,
+            "blocked": blocked,
+        }
+
+    def actuate_gripper(self, close: bool, steps: int = 12) -> Dict[str, Any]:
+        self._gripper_closed_state = bool(close)
+        for _ in range(steps):
+            if self.is_done_budget():
+                break
+            act = self._build_action(np.zeros(3), np.zeros(3), close)
+            self._step_env(act)
+        gq = np.asarray(self._last_obs.get("robot0_gripper_qpos", [0.04, -0.04]), dtype=np.float64)
+        span = float(np.sum(np.abs(gq[:2]))) if len(gq) >= 2 else float(abs(gq[0]) * 2.0)
+        # Holding heuristic: closed command but jaws stayed slightly apart (>0.004m and <0.074m)
+        holding = bool(close and (0.0035 < span < 0.074))
+        return {"span_m": span, "holding": holding, "closed": close}
+
+    def step_mobile_base(self, dx: float, dy: float, dyaw_rad: float, max_steps: int = 45) -> Dict[str, Any]:
+        if not self.has_mobile_base:
+            return {"ok": False, "msg": "fixed-base manipulator"}
+        b0 = np.asarray(self._last_obs.get("robot0_base_pos", [0.0, 0.0, 0.0]), dtype=np.float64).reshape(3)
+        R0 = _quat_xyzw_to_rot(self._last_obs.get("robot0_base_quat", [0.0, 0.0, 0.0, 1.0]))
+        yaw0 = float(np.arctan2(R0[1, 0], R0[0, 0]))
+        target_xy = b0[:2] + np.array([dx, dy], dtype=np.float64)
+        target_yaw = yaw0 + dyaw_rad
+
+        steps_taken = 0
+        for _ in range(max_steps):
+            if self.is_done_budget():
+                break
+            bc = np.asarray(self._last_obs.get("robot0_base_pos", b0), dtype=np.float64).reshape(3)
+            Rc = _quat_xyzw_to_rot(self._last_obs.get("robot0_base_quat", [0.0, 0.0, 0.0, 1.0]))
+            yawc = float(np.arctan2(Rc[1, 0], Rc[0, 0]))
+
+            err_w = target_xy - bc[:2]
+            err_yaw = (target_yaw - yawc + math.pi) % (2.0 * math.pi) - math.pi
+            if np.linalg.norm(err_w) < 0.03 and abs(err_yaw) < 0.08:
+                break
+            # Transform world XY error into robot base frame
+            c, s = math.cos(yawc), math.sin(yawc)
+            vx = c * err_w[0] + s * err_w[1]
+            vy = -s * err_w[0] + c * err_w[1]
+            base_cmd = np.array([np.clip(vx * 3.0, -0.8, 0.8), np.clip(vy * 3.0, -0.8, 0.8), np.clip(err_yaw * 2.0, -0.8, 0.8)])
+            act = self._build_action(np.zeros(3), np.zeros(3), self._gripper_closed_state, base_cmd=base_cmd)
+            self._step_env(act)
+            steps_taken += 1
+
+        bf = np.asarray(self._last_obs.get("robot0_base_pos", b0), dtype=np.float64).reshape(3)
+        err_rem = float(np.linalg.norm(target_xy - bf[:2]))
+        return {"ok": err_rem < 0.08, "steps": steps_taken, "err_m": err_rem, "base_pos": bf.tolist()}
+
+    def get_steps_used(self) -> int:
+        return self.steps_used
+
+    def get_max_steps(self) -> int:
+        return self.max_steps
+
+    def check_success(self) -> bool:
+        if hasattr(self.env, "check_success"):
+            return bool(self.env.check_success())
+        if hasattr(self._base_env, "_check_success"):
+            return bool(self._base_env._check_success())
+        return False
+
+
+def verify_robosuite_geometry(mode: str = "libero") -> None:
+    """1-point camera deprojection & EE projection geometric calibration check (<2 cm tolerance)."""
+    os.environ.setdefault("MUJOCO_GL", "egl")
+    os.environ.setdefault("MPLBACKEND", "Agg")
+    if mode == "libero":
+        import libero.libero.benchmark as bm
+        from libero.libero.envs import OffScreenRenderEnv
+
+        suite = bm.get_benchmark_dict()["libero_10"]()
+        task = suite.get_task(0)
+        bddl_path = os.path.join(bm.get_libero_path("bddl_files"), task.problem_folder, task.bddl_file)
+        env = OffScreenRenderEnv(
+            bddl_file_name=bddl_path,
+            camera_heights=512,
+            camera_widths=512,
+            camera_depths=True,
+        )
+        env.seed(0)
+        env.reset()
+        init_states = suite.get_task_init_states(0)
+        obs = env.set_init_state(init_states[0])
+        hal = RobosuiteHAL(env, suite_name="libero", camera_name="agentview", max_steps=120, flip_vertical=True)
+        hal.bind_initial_obs(obs)
+    else:
+        import robocasa  # noqa: F401
+        import robosuite
+
+        env = robosuite.make(
+            env_name="OpenDrawer",
+            robots="PandaOmron",
+            has_renderer=False,
+            has_offscreen_renderer=True,
+            use_camera_obs=True,
+            camera_names=["robot0_agentview_left", "robot0_eye_in_hand"],
+            camera_heights=512,
+            camera_widths=512,
+            camera_depths=True,
+            ignore_done=True,
+            seed=0,
+        )
+        obs = env.reset()
+        hal = RobosuiteHAL(env, suite_name="robocasa", camera_name="robot0_agentview_left", max_steps=120, flip_vertical=True)
+        hal.bind_initial_obs(obs)
+
+    fr = hal.get_frame()
+    uv = fr.project_fn(fr.ee_pos)
+    print(f"[{mode}] img={fr.rgb.shape} depth_range=({float(np.min(fr.depth)):.3f}, {float(np.max(fr.depth)):.3f}) ee_pos={np.round(fr.ee_pos, 4)} proj_uv={uv} action_dim={hal.action_dim} mobile={hal.has_mobile_base}")
+    if uv is not None:
+        u, v = uv
+        z = float(fr.depth[v, u])
+        p_back = fr.deproject_fn(u, v, z)
+        # Note: depth at projected ee_pos hits outer gripper link, usually within ~2-4cm of TCP;
+        # Check exact mathematical round-trip using true depth from T_cam_world!
+        K, T_wc = hal._get_camera_matrices(fr.rgb.shape[0], fr.rgb.shape[1])
+        p_c = np.linalg.inv(T_wc) @ np.append(fr.ee_pos, 1.0)
+        p_exact = fr.deproject_fn(u, v, float(p_c[2]))
+        rt_err = float(np.linalg.norm(p_exact - fr.ee_pos))
+        # Also test moving EE to a back-projected tabletop pixel + 0.12m Z!
+        H, W = fr.depth.shape[:2]
+        tc, _, _ = fr.deproject_patch(W * 0.5, H * 0.55, radius_px=6)
+        print(f"[{mode}] roundtrip_err={rt_err*1000:.2f}mm | depth_at_ee_err={float(np.linalg.norm(p_back - fr.ee_pos))*1000:.1f}mm | table_center_3d={np.round(tc, 4) if tc is not None else None}")
+        # Move EE +0.06m in X and verify Cartesian tracking
+        tgt = fr.ee_pos + np.array([0.05, 0.0, -0.05])
+        res = hal.step_cartesian(tgt, fr.ee_rot, gripper_close=False, max_substeps=30)
+        print(f"[{mode}] cartesian_move_test track_err={res['track_err']*1000:.1f}mm steps={res['steps']} blocked={res['blocked']}")
+        assert rt_err < 0.015, f"Camera round-trip error too large: {rt_err}"
+        assert res["track_err"] < 0.020, f"Cartesian tracking error too large: {res['track_err']}"
+        print(f"[{mode}] GEOM_VERIFY_PASSED")
+    env.close()
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--verify-geom", choices=["libero", "robocasa"], required=True)
+    args = ap.parse_args()
+    verify_robosuite_geometry(args.verify_geom)

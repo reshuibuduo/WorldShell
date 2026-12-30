@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "worldshell"
+version = "0.4.1"
+description = "WorldShell: Compiling Physical Manipulation into a Bidirectional Vis2CLI Motion-Vector Shell for Pure-Text LLMs"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Haoxin Yu", email = "yuhaoxin8604@gmail.com"}]
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24,<2.0",
+    "scipy>=1.11",
+    "Pillow>=10.0",
+    "openai>=1.50",
+    "PyYAML>=6.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["worldshell*"]
