@@ -270,7 +270,7 @@ class RobosuiteHAL(BaseManipulatorHAL):
         target_pos: np.ndarray,
         target_rot: Optional[np.ndarray],
         gripper_close: bool,
-        max_substeps: int = 32,
+        max_substeps: int = 75,
         pos_tol: float = 0.012,
         rot_tol_rad: float = 0.14,
         vel_limit: float = 0.25,
@@ -283,21 +283,26 @@ class RobosuiteHAL(BaseManipulatorHAL):
             target_rot = start_rot
 
         dist_total = float(np.linalg.norm(target_pos - start_pos))
-        # Compute smooth C2 minimum-jerk segment count based on distance and speed
-        est_steps = int(math.ceil(dist_total / max(0.012, vel_limit / self.control_hz)))
-        n_traj = max(6, min(max_substeps - 6, est_steps + 2))
+        # Distance- and rotation-proportional substep budget so lower vel_limit never truncates reach
+        speed_frac = float(np.clip(vel_limit / 0.25, 0.45, 1.15))
+        eff_step_m = 0.0090 * speed_frac
+        rot_dist = float(np.linalg.norm(_rot_err_axis_angle(target_rot, start_rot)))
+        needed = int(math.ceil(dist_total / max(0.004, eff_step_m))) + int(math.ceil(rot_dist / 0.12)) + 22
+        substep_budget = max(int(max_substeps), min(120, needed))
+        n_traj = max(6, min(substep_budget - 14, int(math.ceil(dist_total / max(0.006, 0.013 * speed_frac))) + 2))
 
         R_rel = target_rot @ start_rot.T
         rel_rv = Rotation.from_matrix(R_rel).as_rotvec()
 
         # Gain calibrated for robosuite OSC_POSE (output_max = 0.05m/step, rot_max = 0.5 rad/step)
-        kp_pos = 14.0
-        kp_rot = 2.2
+        kp_pos = 18.0
+        kp_rot = 2.8
         steps_taken = 0
         stuck_count = 0
         prev_pos = start_pos.copy()
+        prev_rot = start_rot.copy()
 
-        for k in range(max_substeps):
+        for k in range(substep_budget):
             if self.is_done_budget():
                 break
             cur_pos = np.asarray(self._last_obs["robot0_eef_pos"], dtype=np.float64).reshape(3)
@@ -317,8 +322,8 @@ class RobosuiteHAL(BaseManipulatorHAL):
                 wp_rot = target_rot
 
             dpos_w = kp_pos * (wp_pos - cur_pos)
-            # Cap per-step normalized speed when vel_limit is reduced by Vis2CLI guardrails
-            max_norm = float(np.clip(vel_limit / 0.25, 0.35, 1.0))
+            # Keep OSC impedance torque sufficient to overcome gravity/friction while min-jerk paces velocity
+            max_norm = float(np.clip(0.60 + 0.40 * speed_frac, 0.65, 1.0))
             dn = float(np.linalg.norm(dpos_w))
             if dn > max_norm:
                 dpos_w = dpos_w * (max_norm / dn)
@@ -335,13 +340,17 @@ class RobosuiteHAL(BaseManipulatorHAL):
             steps_taken += 1
 
             new_pos = np.asarray(self._last_obs["robot0_eef_pos"], dtype=np.float64).reshape(3)
-            if k >= 6 and np.linalg.norm(new_pos - prev_pos) < 0.0012 and np.linalg.norm(target_pos - new_pos) > 0.025:
+            new_rot = _quat_xyzw_to_rot(self._last_obs["robot0_eef_quat"])
+            lin_move = float(np.linalg.norm(new_pos - prev_pos))
+            rot_move = float(np.linalg.norm(_rot_err_axis_angle(new_rot, prev_rot)))
+            if k >= 10 and lin_move < 0.0008 and rot_move < 0.015 and np.linalg.norm(target_pos - new_pos) > 0.025:
                 stuck_count += 1
-                if stuck_count >= 6:
+                if stuck_count >= 8:
                     break
             else:
                 stuck_count = 0
             prev_pos = new_pos
+            prev_rot = new_rot
 
         final_pos = np.asarray(self._last_obs["robot0_eef_pos"], dtype=np.float64).reshape(3)
         track_err = float(np.linalg.norm(target_pos - final_pos))
@@ -353,7 +362,7 @@ class RobosuiteHAL(BaseManipulatorHAL):
             "blocked": blocked,
         }
 
-    def actuate_gripper(self, close: bool, steps: int = 12) -> Dict[str, Any]:
+    def actuate_gripper(self, close: bool, steps: int = 14) -> Dict[str, Any]:
         self._gripper_closed_state = bool(close)
         for _ in range(steps):
             if self.is_done_budget():
@@ -362,8 +371,8 @@ class RobosuiteHAL(BaseManipulatorHAL):
             self._step_env(act)
         gq = np.asarray(self._last_obs.get("robot0_gripper_qpos", [0.04, -0.04]), dtype=np.float64)
         span = float(np.sum(np.abs(gq[:2]))) if len(gq) >= 2 else float(abs(gq[0]) * 2.0)
-        # Holding heuristic: closed command but jaws stayed slightly apart (>0.004m and <0.074m)
-        holding = bool(close and (0.0035 < span < 0.074))
+        # Holding invariant: empty closed Panda jaws settle to 0.002-0.005m; real objects hold jaws >0.0075m apart
+        holding = bool(close and (0.0075 < span < 0.0765))
         return {"span_m": span, "holding": holding, "closed": close}
 
     def step_mobile_base(self, dx: float, dy: float, dyaw_rad: float, max_steps: int = 45) -> Dict[str, Any]:

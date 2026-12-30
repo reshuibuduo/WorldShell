@@ -224,7 +224,7 @@ class CalvinHAL(BaseManipulatorHAL):
         target_pos: np.ndarray,
         target_rot: Optional[np.ndarray],
         gripper_close: bool,
-        max_substeps: int = 42,
+        max_substeps: int = 65,
         pos_tol: float = 0.014,
         rot_tol_rad: float = 0.16,
         vel_limit: float = 0.25,
@@ -240,14 +240,16 @@ class CalvinHAL(BaseManipulatorHAL):
         # CALVIN max_rel_pos = 0.02m/step, max_rel_orn = 0.05 rad/step
         dist_total = float(np.linalg.norm(target_pos - start_pos))
         step_m = 0.018 * float(np.clip(vel_limit / 0.25, 0.4, 1.0))
-        n_traj = max(6, min(max_substeps - 6, int(math.ceil(dist_total / max(0.008, step_m))) + 2))
+        substep_budget = max(int(max_substeps), min(105, int(math.ceil(dist_total / max(0.006, step_m * 0.75))) + 20))
+        n_traj = max(6, min(substep_budget - 10, int(math.ceil(dist_total / max(0.008, step_m))) + 2))
         rel_rv = Rotation.from_matrix(target_rot @ start_rot.T).as_rotvec()
 
         steps_taken = 0
         stuck_count = 0
         prev_pos = start_pos.copy()
+        prev_rot = start_rot.copy()
 
-        for k in range(max_substeps):
+        for k in range(substep_budget):
             if self.is_done_budget():
                 break
             rob = np.asarray(self._last_obs["robot_obs"], dtype=np.float64)
@@ -276,14 +278,19 @@ class CalvinHAL(BaseManipulatorHAL):
             self._step_rel(dpos_norm, dorn_norm, gripper_close)
             steps_taken += 1
 
-            new_pos = np.asarray(self._last_obs["robot_obs"], dtype=np.float64)[0:3]
-            if k >= 8 and np.linalg.norm(new_pos - prev_pos) < 0.0012 and np.linalg.norm(target_pos - new_pos) > 0.025:
+            rob_new = np.asarray(self._last_obs["robot_obs"], dtype=np.float64)
+            new_pos = rob_new[0:3]
+            new_rot = Rotation.from_euler("xyz", rob_new[3:6]).as_matrix()
+            lin_move = float(np.linalg.norm(new_pos - prev_pos))
+            rot_move = float(np.linalg.norm(Rotation.from_matrix(new_rot @ prev_rot.T).as_rotvec()))
+            if k >= 10 and lin_move < 0.0008 and rot_move < 0.015 and np.linalg.norm(target_pos - new_pos) > 0.025:
                 stuck_count += 1
                 if stuck_count >= 8:
                     break
             else:
                 stuck_count = 0
             prev_pos = new_pos
+            prev_rot = new_rot
 
         final_pos = np.asarray(self._last_obs["robot_obs"], dtype=np.float64)[0:3]
         track_err = float(np.linalg.norm(target_pos - final_pos))
@@ -294,14 +301,14 @@ class CalvinHAL(BaseManipulatorHAL):
             "blocked": track_err > 0.042,
         }
 
-    def actuate_gripper(self, close: bool, steps: int = 10) -> Dict[str, Any]:
+    def actuate_gripper(self, close: bool, steps: int = 12) -> Dict[str, Any]:
         self._gripper_closed_state = bool(close)
         for _ in range(steps):
             if self.is_done_budget():
                 break
             self._step_rel(np.zeros(3), np.zeros(3), close)
         width = float(self._last_obs["robot_obs"][6])
-        holding = bool(close and (0.005 < width < 0.075))
+        holding = bool(close and (0.0075 < width < 0.0765))
         return {"span_m": width, "holding": holding, "closed": close}
 
     def get_steps_used(self) -> int:

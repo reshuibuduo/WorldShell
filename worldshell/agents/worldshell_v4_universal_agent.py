@@ -98,10 +98,10 @@ CONFIDENCE CALIBRATION RULE:
 
 AVAILABLE UNIVERSAL VERBS:
 1. grasp_vec #<id> [--approach=top|front|side] [--offset=(dx,dy,dz)] [--yaw=<deg|auto>] [--vel=0.22] | conf=0.xx
-   Pick up a movable object (`top` for tabletop items, `front` for mugs/items inside shelves or vertical handles).
+   Pick up a movable object. ALWAYS use `--approach=top` for freestanding objects on an open table/counter (cans, boxes, bowls, mugs, bottles, blocks); use `--approach=front` ONLY for objects inside an enclosed shelf/microwave/cabinet or vertical door handles.
 2. carry_vec --to=#<dest_id> [--approach=top|front] [--offset=(dx,dy,dz)] [--clear_z=0.14] [--release=true|false] [--vel=0.22] | conf=0.xx
    Carry the currently held object to `#<dest_id>` (plate, basket, stove, open drawer, open microwave, caddy compartment, counter) and release.
-   Use `--approach=front` when inserting an object horizontally into an enclosed appliance/shelf (e.g. open microwave, cabinet, oven, fridge).
+   Use `--approach=front` when inserting an object horizontally into an enclosed appliance/shelf or a drawer under a cabinet overhang (e.g. open microwave, cabinet, oven, fridge, bottom/middle drawer).
    Use `--offset=(dx,dy,dz)` for relative placements (e.g. "to the right of the plate", "in the back compartment").
 3. pull_vec #<handle_id> --dir=(dx,dy,dz) --dist=<m> [--approach=front|top] [--arc_deg=<deg>] [--release=true] [--vel=0.18] | conf=0.xx
    Grasp a handle/drawer/door/lid/rack and pull smoothly along world vector `--dir` for `--dist` metres (e.g. opening a drawer, cabinet door, microwave door, fridge, blender lid, or sliding door).
@@ -124,7 +124,7 @@ AVAILABLE UNIVERSAL VERBS:
 
 RULES:
 - Check the 3D World-DOM coordinates carefully! Use world-frame signs from the entity positions (`x, y, z`) and robot `EE` position (`ee_pos`) to pick the right `--dir=(dx,dy,dz)` when pulling toward the robot vs pushing away/sideways/downward!
-- For articulated tasks like "put X in drawer/microwave and close it": first ensure the drawer/door is open (`pull_vec` if closed), then `grasp_vec` -> `carry_vec`, then `push_vec` the door/drawer shut!
+- For articulated tasks like "put X in drawer/microwave and close it": first ensure the drawer/door is open (`pull_vec` if closed), then `grasp_vec` -> `carry_vec` (use `--approach=front` when a drawer/appliance is covered by an upper shelf/cabinet overhang), then `push_vec` the door/drawer shut!
 - For spatial relations ("to the right of #plate", "back compartment of #caddy"), compute `--offset` directly from the world axes shown in `WORLD_AXES_HINT`!
 - Respect any `GUARDRAILS`, `SCENE_ALIASES`, `ACTIVE_VERBS`, and entity `constraints` patched by `Vis2CLI`!
 """
@@ -285,36 +285,59 @@ def _orientation_for_approach(
     ee_pos: np.ndarray,
     default_top_rot: np.ndarray,
     yaw_rad: float = 0.0,
+    entity_role: str = "object",
 ) -> np.ndarray:
-    """Compute a clean 3x3 world rotation matrix for top / front / side gripper approaches."""
+    """Compute a kinematically safe 3x3 world rotation matrix for top / front / side gripper approaches."""
     ap = (approach or "top").strip().lower()
     if ap == "top":
         return rot_z(yaw_rad) @ default_top_rot
+    # For freestanding tabletop objects, 'side' grasp rotates parallel jaws 90 deg around Z from top-down,
+    # avoiding unnecessary ~165-deg horizontal forearm pitch into the table surface.
+    if ap == "side" and entity_role == "object":
+        return rot_z(yaw_rad + math.pi * 0.5) @ default_top_rot
 
     # Horizontal approach vector from robot/EE toward target in XY plane
     dxy = np.array([target_pos[0] - ee_pos[0], target_pos[1] - ee_pos[1], 0.0], dtype=np.float64)
     n = float(np.linalg.norm(dxy))
-    if n < 1e-3:
-        # Fallback: point along +X world
+    if n < 0.04:
         fwd = np.array([1.0, 0.0, 0.0], dtype=np.float64)
     else:
         fwd = dxy / n
     if ap == "side":
-        # Rotate horizontal approach 90 deg in XY
         fwd = np.array([-fwd[1], fwd[0], 0.0], dtype=np.float64)
 
-    # Tool Z points along `fwd`; Tool X points down (-Z_world) so jaws open horizontally (or vertical depending on roll)
-    z_axis = fwd
+    # Pitch 20 deg downward from horizontal (~70 deg from top-down) so fingertips clear shelves/table cleanly
     up = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-    y_axis = np.cross(up, z_axis)
-    yn = float(np.linalg.norm(y_axis))
-    y_axis = y_axis / yn if yn > 1e-6 else np.array([0.0, 1.0, 0.0])
-    x_axis = np.cross(y_axis, z_axis)
-    R = np.column_stack([x_axis, y_axis, z_axis])
+    pitch_down = math.radians(20.0)
+    z_axis = math.cos(pitch_down) * fwd - math.sin(pitch_down) * up
+    z_axis = z_axis / float(np.linalg.norm(z_axis))
+
+    y_base = np.cross(up, fwd)
+    yn = float(np.linalg.norm(y_base))
+    y_base = y_base / yn if yn > 1e-6 else np.array([0.0, 1.0, 0.0], dtype=np.float64)
+
+    # Evaluate both 180-deg wrist-roll candidates and pick the closest geodesic rotation to default_top_rot
+    # (prevents 165-deg upside-down wrist twist into Franka joint-6/7 limits on every robot frame).
+    best_R = default_top_rot
+    best_ang = 1e9
+    for sgn in (-1.0, 1.0):
+        y_ax = sgn * y_base
+        x_ax = np.cross(y_ax, z_axis)
+        xn = float(np.linalg.norm(x_ax))
+        if xn < 1e-6:
+            continue
+        x_ax = x_ax / xn
+        y_ax = np.cross(z_axis, x_ax)
+        R_cand = np.column_stack([x_ax, y_ax, z_axis])
+        ang = float(np.linalg.norm(Rotation.from_matrix(R_cand @ default_top_rot.T).as_rotvec()))
+        if ang < best_ang:
+            best_ang = ang
+            best_R = R_cand
+
     if abs(yaw_rad) > 1e-4:
         # Roll around approach axis
-        R = R @ Rotation.from_rotvec(np.array([0.0, 0.0, yaw_rad])).as_matrix()
-    return R
+        best_R = best_R @ Rotation.from_rotvec(np.array([0.0, 0.0, yaw_rad])).as_matrix()
+    return best_R
 
 
 class WorldShellV4UniversalAgent:
@@ -406,11 +429,30 @@ class WorldShellV4UniversalAgent:
             pos3, ext3, meta = frame.deproject_patch(cx, cy, bbox=scaled_bbox)
             if pos3 is None:
                 continue
+            # Compute pure non-privileged horizontal camera viewing-ray unit vector at (cx, cy) via deproject_fn
+            ray_xy = np.zeros(2, dtype=np.float64)
+            iu = max(0, min(W - 1, int(round(cx))))
+            iv = max(0, min(H - 1, int(round(cy))))
+            z_c = float(frame.depth[iv, iu])
+            if np.isfinite(z_c) and 0.05 < z_c < 5.5:
+                p_a = frame.deproject_fn(iu, iv, z_c)
+                p_b = frame.deproject_fn(iu, iv, z_c + 0.10)
+                if p_a is not None and p_b is not None:
+                    d_xy = p_b[:2] - p_a[:2]
+                    dn_xy = float(np.linalg.norm(d_xy))
+                    if dn_xy > 1e-4:
+                        ray_xy = d_xy / dn_xy
+            role_str = str(raw.get("role") or "object")
+            ext_arr = ext3 if ext3 is not None else np.array([0.05, 0.05, 0.05])
+            # Debias oblique front-wall pixel dominance on deep hollow containers (basket/bowl/drawer/sink)
+            if role_str == "container" and scaled_bbox is not None and ext_arr[2] > 0.05 and float(np.linalg.norm(ray_xy)) > 0.5:
+                pos3 = pos3.copy()
+                pos3[:2] = pos3[:2] + 0.025 * ray_xy
             entities[eid] = {
                 "id": eid,
-                "role": str(raw.get("role") or "object"),
+                "role": role_str,
                 "pos": pos3,
-                "extent": ext3 if ext3 is not None else np.array([0.05, 0.05, 0.05]),
+                "extent": ext_arr,
                 "state": str(raw.get("state") or "unknown"),
                 "affordance": str(raw.get("affordance") or ""),
                 "constraints": list(raw.get("constraints") or []),
@@ -418,6 +460,7 @@ class WorldShellV4UniversalAgent:
                 "z_bot": float(meta.get("z_bot", pos3[2] - 0.02)),
                 "yaw_deg": float(meta.get("yaw_deg", 0.0)),
                 "normal": meta.get("normal", [0.0, 0.0, 1.0]),
+                "ray_xy": ray_xy.tolist(),
                 "px": [cx, cy],
                 "bbox": scaled_bbox,
             }
@@ -658,12 +701,24 @@ class WorldShellV4UniversalAgent:
                     approach = flags.get("approach", "top").lower()
                     yaw_raw = flags.get("yaw", "auto")
                     yaw_rad = math.radians(ent["yaw_deg"]) if yaw_raw == "auto" else math.radians(_safe_float(yaw_raw, 0.0))
-                    R_des = _orientation_for_approach(approach, tgt, fr.ee_pos, hal.default_top_rot, yaw_rad=yaw_rad)
+                    R_des = _orientation_for_approach(
+                        approach, tgt, fr.ee_pos, hal.default_top_rot, yaw_rad=yaw_rad, entity_role=ent["role"]
+                    )
                     hal.actuate_gripper(close=False, steps=6)
 
-                    if approach == "top":
-                        pre = tgt + np.array([0.0, 0.0, 0.12 + clear_z_add])
-                        grasp_p = tgt + np.array([0.0, 0.0, 0.005])
+                    use_top_traj = (approach == "top") or (approach == "side" and ent["role"] == "object")
+                    if use_top_traj:
+                        # Debias oblique front-top visible patch into volumetric 3D interior
+                        ray_xy = np.asarray(ent.get("ray_xy", [0.0, 0.0]), dtype=np.float64)
+                        tgt_xy = tgt[:2].copy()
+                        if ent["role"] == "object" and float(np.linalg.norm(ray_xy)) > 0.5:
+                            inward = min(0.018, 0.30 * float(np.min(ent["extent"][:2])))
+                            tgt_xy = tgt_xy + ray_xy * inward
+                        z_grasp = max(ent["z_bot"] + 0.010, min(tgt[2] - 0.016, ent["z_top"] - 0.020))
+                        if abs(off[2]) > 1e-4:
+                            z_grasp = z_grasp + off[2]
+                        pre = np.array([tgt_xy[0], tgt_xy[1], max(tgt[2], ent["z_top"]) + 0.12 + clear_z_add])
+                        grasp_p = np.array([tgt_xy[0], tgt_xy[1], z_grasp])
                     else:
                         # Front/side standoff along reverse approach vector
                         fwd = R_des[:, 2]
@@ -673,13 +728,13 @@ class WorldShellV4UniversalAgent:
                     last_cmd_pos = grasp_p.copy()
                     r1 = hal.step_cartesian(pre, R_des, gripper_close=False, vel_limit=vel_cmd)
                     r2 = hal.step_cartesian(grasp_p, R_des, gripper_close=False, vel_limit=vel_cmd * 0.85)
-                    gr = hal.actuate_gripper(close=True, steps=12)
-                    lift_p = grasp_p + np.array([0.0, 0.0, 0.10 + clear_z_add]) if approach == "top" else grasp_p
-                    if approach == "top":
+                    gr = hal.actuate_gripper(close=True, steps=14)
+                    lift_p = grasp_p + np.array([0.0, 0.0, 0.10 + clear_z_add]) if use_top_traj else grasp_p
+                    if use_top_traj:
                         hal.step_cartesian(lift_p, R_des, gripper_close=True, vel_limit=vel_cmd)
                     gate.mark_physical_action()
                     blocked_flag = bool(r1["blocked"] or r2["blocked"])
-                    if gr["holding"] or ent["role"] in ("handle", "knob"):
+                    if gr["holding"] or (ent["role"] in ("handle", "knob") and not r2["blocked"]):
                         holding_id = eid
                         if ent["role"] == "object":
                             cli_rt.clear_entity_anchor(eid)
