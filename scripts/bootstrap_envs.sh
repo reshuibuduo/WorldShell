@@ -17,8 +17,10 @@ need_uv() {
 setup_vllm() {
   need_uv
   echo "=== [setup] vLLM (${WS}/vllm_venv) ==="
-  [ -x "${WS}/vllm_venv/bin/python" ] || uv venv --python 3.12 "${WS}/vllm_venv"
-  uv pip install --python "${WS}/vllm_venv/bin/python" vllm openai pillow
+  [ -x "${WS}/vllm_venv/bin/python" ] || uv venv --python python3 "${WS}/vllm_venv"
+  VIRTUAL_ENV="${WS}/vllm_venv" uv pip install -U vllm tiktoken openai pillow scipy pyyaml \
+    --torch-backend=auto \
+    --extra-index-url https://wheels.vllm.ai/nightly
 }
 
 setup_ladder() {
