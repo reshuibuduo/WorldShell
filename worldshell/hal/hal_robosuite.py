@@ -74,16 +74,33 @@ class RobosuiteHAL(BaseManipulatorHAL):
         self._cam_rgb_key = f"{camera_name}_image"
         self._cam_depth_key = f"{camera_name}_depth"
         self._wrist_rgb_key = f"{wrist_camera_name}_image"
+        self._wrist_depth_key = f"{wrist_camera_name}_depth"
 
-        # Detect whether OSC_POSE expects actions in robot 'base' frame (e.g. RoboCasa PandaOmron) or 'world' frame
+        # Detect whether OSC_POSE expects actions in robot 'base' frame (e.g. RoboCasa PandaOmron) or 'world' frame,
+        # and read composite controller action slices dynamically (PandaOmron puts torso at [6:7], right_gripper at [10:11]).
         self.arm_in_base_frame = False
+        self._arm_slice: Tuple[int, int] = (0, 6)
+        self._grip_slice: Tuple[int, int] = (6, 7)
+        self._torso_slice: Optional[Tuple[int, int]] = None
+        self._base_slice: Optional[Tuple[int, int]] = (7, 10) if self.has_mobile_base else None
+        self._has_base_mode: bool = self.has_mobile_base and (self.action_dim >= 11)
+        self._torso_sign: float = 1.0
         try:
             rob0 = self._base_env.robots[0]
             if hasattr(rob0, "composite_controller") and rob0.composite_controller is not None:
-                pc = getattr(rob0.composite_controller, "part_controllers", {})
+                cc = rob0.composite_controller
+                pc = getattr(cc, "part_controllers", {})
                 arm_c = pc.get("right") or pc.get("left")
                 if arm_c is not None and getattr(arm_c, "input_ref_frame", "world") == "base":
                     self.arm_in_base_frame = True
+                splits = getattr(cc, "_action_split_indexes", None) or {}
+                if splits:
+                    self._arm_slice = tuple(splits.get("right") or splits.get("left") or (0, 6))
+                    self._grip_slice = tuple(splits.get("right_gripper") or splits.get("left_gripper") or (6, 7))
+                    self._torso_slice = tuple(splits["torso"]) if "torso" in splits else None
+                    self._base_slice = tuple(splits["base"]) if "base" in splits else self._base_slice
+                if type(cc).__name__ == "HybridMobileBase":
+                    self._has_base_mode = True
         except Exception:
             pass
 
@@ -200,9 +217,50 @@ class RobosuiteHAL(BaseManipulatorHAL):
         grip_open = float(np.clip(span / 0.08, 0.0, 1.0))
 
         wrist_rgb = None
+        wrist_depth = None
+        wrist_deproject_fn = None
+        wrist_project_fn = None
         if self._wrist_rgb_key in obs:
             wimg = np.asarray(obs[self._wrist_rgb_key], dtype=np.uint8)
             wrist_rgb = wimg[::-1].copy() if self.flip_vertical else wimg.copy()
+            raw_wd = obs.get(self._wrist_depth_key)
+            if raw_wd is not None:
+                try:
+                    raw_wd = np.asarray(raw_wd, dtype=np.float32)
+                    if raw_wd.ndim == 3:
+                        raw_wd = raw_wd[:, :, 0]
+                    m_wd = np.asarray(cu.get_real_depth_map(self.sim, raw_wd), dtype=np.float32)
+                    if m_wd.ndim == 3:
+                        m_wd = m_wd[:, :, 0]
+                    wrist_depth = m_wd[::-1].copy() if self.flip_vertical else m_wd.copy()
+                    Hw, Ww = wrist_depth.shape[:2]
+                    Kw = np.asarray(cu.get_camera_intrinsic_matrix(self.sim, self.wrist_camera_name, Hw, Ww), dtype=np.float64)
+                    Tw_wc = np.asarray(cu.get_camera_extrinsic_matrix(self.sim, self.wrist_camera_name), dtype=np.float64)
+                    Tw_cw = np.linalg.inv(Tw_wc)
+                    wfx, wfy, wcx, wcy = Kw[0, 0], Kw[1, 1], Kw[0, 2], Kw[1, 2]
+
+                    def _w_deproj(u: int, v: int, z: float) -> Optional[np.ndarray]:
+                        if not np.isfinite(z) or z <= 0.02:
+                            return None
+                        xc = (float(u) - wcx) * z / wfx
+                        yc = (float(v) - wcy) * z / wfy
+                        return (Tw_wc @ np.array([xc, yc, z, 1.0], dtype=np.float64))[:3]
+
+                    def _w_proj(world_xyz: np.ndarray) -> Optional[Tuple[int, int]]:
+                        pw = np.array([world_xyz[0], world_xyz[1], world_xyz[2], 1.0], dtype=np.float64)
+                        pc = Tw_cw @ pw
+                        if pc[2] <= 0.02:
+                            return None
+                        uu = int(round(wfx * (pc[0] / pc[2]) + wcx))
+                        vv = int(round(wfy * (pc[1] / pc[2]) + wcy))
+                        if 0 <= uu < Ww and 0 <= vv < Hw:
+                            return (uu, vv)
+                        return None
+
+                    wrist_deproject_fn = _w_deproj
+                    wrist_project_fn = _w_proj
+                except Exception:
+                    pass
 
         base_pos = None
         base_yaw = 0.0
@@ -221,6 +279,9 @@ class RobosuiteHAL(BaseManipulatorHAL):
             deproject_fn=deproject_fn,
             project_fn=project_fn,
             wrist_rgb=wrist_rgb,
+            wrist_depth=wrist_depth,
+            wrist_deproject_fn=wrist_deproject_fn,
+            wrist_project_fn=wrist_project_fn,
             base_pos=base_pos,
             base_yaw=base_yaw,
         )
@@ -231,28 +292,30 @@ class RobosuiteHAL(BaseManipulatorHAL):
         drot: np.ndarray,
         gripper_close: bool,
         base_cmd: Optional[np.ndarray] = None,
+        torso_cmd: float = 0.0,
     ) -> np.ndarray:
         act = np.zeros(self.action_dim, dtype=np.float64)
-        act[0:3] = np.clip(dpos, -1.0, 1.0)
-        act[3:6] = np.clip(drot, -1.0, 1.0)
-        # In robosuite OSC_POSE (both LIBERO 1.4 and RoboCasa 1.5), gripper=+1 closes, -1 opens
-        act[6] = 1.0 if gripper_close else -1.0
-        if self.has_mobile_base and self.action_dim >= 12:
-            # PandaOmron RoboCasa action: [arm(6), grip(1), base(3: vx, vy, vyaw), torso(1), base_mode(1)]
+        a0, a1 = self._arm_slice
+        if (a1 - a0) >= 6:
+            act[a0 : a0 + 3] = np.clip(dpos, -1.0, 1.0)
+            act[a0 + 3 : a0 + 6] = np.clip(drot, -1.0, 1.0)
+        # In robosuite OSC_POSE / HybridMobileBase (both LIBERO 1.4 and RoboCasa 1.5), gripper=+1 closes, -1 opens
+        g0, g1 = self._grip_slice
+        if g1 > g0:
+            act[g0:g1] = 1.0 if gripper_close else -1.0
+        if self._torso_slice is not None:
+            t0, t1 = self._torso_slice
+            if t1 > t0:
+                act[t0:t1] = float(np.clip(torso_cmd, -1.0, 1.0))
+        if self._base_slice is not None:
+            b0, b1 = self._base_slice
+            if base_cmd is not None and (b1 - b0) >= 3:
+                act[b0 : b0 + 3] = np.clip(base_cmd[:3], -1.0, 1.0)
+            elif (b1 - b0) >= 3:
+                act[b0 : b0 + 3] = 0.0
+        if self._has_base_mode:
             # base_mode = -1 keeps arm control active & base stationary; +1 activates base driving
-            if base_cmd is not None:
-                act[7:10] = np.clip(base_cmd[:3], -1.0, 1.0)
-                act[-1] = 1.0
-            else:
-                act[7:10] = 0.0
-                act[-1] = -1.0
-        elif self.has_mobile_base and self.action_dim == 11:
-            if base_cmd is not None:
-                act[7:10] = np.clip(base_cmd[:3], -1.0, 1.0)
-                act[10] = 1.0
-            else:
-                act[7:10] = 0.0
-                act[10] = -1.0
+            act[-1] = 1.0 if base_cmd is not None else -1.0
         return act
 
     def _step_env(self, action: np.ndarray) -> Dict[str, Any]:
@@ -335,7 +398,10 @@ class RobosuiteHAL(BaseManipulatorHAL):
             else:
                 dpos = dpos_w
                 drot = drot_w
-            act = self._build_action(dpos, drot, gripper_close)
+            torso_cmd = 0.0
+            if self._torso_slice is not None and abs(target_pos[2] - cur_pos[2]) > 0.18:
+                torso_cmd = self._torso_sign * float(np.clip((target_pos[2] - cur_pos[2]) * 2.5, -0.85, 0.85))
+            act = self._build_action(dpos, drot, gripper_close, torso_cmd=torso_cmd)
             self._step_env(act)
             steps_taken += 1
 

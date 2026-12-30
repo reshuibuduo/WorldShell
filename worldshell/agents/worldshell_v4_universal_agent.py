@@ -188,6 +188,21 @@ Return JSON ONLY with coordinates normalized in [0, 1000] (0=left/top, 1000=righ
 }}"""
 
 
+WRIST_VIS2CLI_NORM1000_PROMPT = """You are the WorldShell v5 Eye-in-Hand Local Vis2CLI Calibrator looking through the robot's close-up WRIST camera right before contact.
+Task: "{task}"
+Target entity to lock onto: "#{eid}" (role="{role}")
+Red X_est (if visible) marks the current 3rd-person 3D estimate projected into this wrist view.
+
+Locate the EXACT graspable / pressable center and tight bounding box of "#{eid}" in this close-up wrist image (coordinates normalized in [0, 1000], 0=left/top, 1000=right/bottom).
+If "#{eid}" is not visible in this wrist view, return `"entities": []`.
+Return JSON ONLY:
+{{
+  "entities": [
+    {{"id": "{eid}", "center": [500, 500], "bbox": [430, 430, 570, 570]}}
+  ]
+}}"""
+
+
 def _parse_flags_universal(tokens: List[str]) -> Tuple[List[str], Dict[str, str]]:
     pos = []
     flags = {}
@@ -553,6 +568,208 @@ class WorldShellV4UniversalAgent:
             "ms": float(res.get("latency_ms", 0.0)),
         }
 
+    def _wrist_align_target(
+        self,
+        hal: BaseManipulatorHAL,
+        task_instruction: str,
+        ent: Dict[str, Any],
+        tgt: np.ndarray,
+        use_top_traj: bool,
+        model_conf: float,
+        consec_traps: int,
+        wrist_vis_used: int,
+        max_wrist_vis: int = 2,
+    ) -> Tuple[np.ndarray, int, int]:
+        """WorldShell v5 Eye-in-Hand refinement at pre-contact standoff:
+        Stage A (0ms): 3D wrist depth foreground locking (eliminates 45-deg 3rd-person parallax).
+        Stage B (gated local Qwen4 wrist Vis2CLI): close-up visual handle/object re-centering.
+        Returns (refined_tgt, used_3d_hit (0/1), used_vis_call (0/1)).
+        """
+        fr_w = hal.get_frame()
+        if fr_w.wrist_depth is None or fr_w.wrist_deproject_fn is None:
+            return tgt, 0, 0
+
+        refined = tgt.copy()
+        hit_3d = 0
+        used_vis = 0
+
+        # Stage A: zero-VLM 3D wrist foreground point-cloud lock
+        fg = fr_w.deproject_wrist_foreground(refined, radius_m=0.085, is_top=use_top_traj)
+        if fg is not None and not fg.get("ambiguous", False):
+            fg_pos = np.asarray(fg["pos"], dtype=np.float64)
+            if use_top_traj and float(np.linalg.norm(fg_pos[:2] - refined[:2])) <= 0.068:
+                refined[0] = fg_pos[0]
+                refined[1] = fg_pos[1]
+                ent["z_top"] = float(fg["z_top"])
+                ent["z_bot"] = float(fg["z_bot"])
+                if float(fg.get("spread_m", 0.0)) > 0.032:
+                    ent["yaw_deg"] = float(fg.get("yaw_deg", ent.get("yaw_deg", 0.0)))
+                hit_3d = 1
+            elif (not use_top_traj) and float(np.linalg.norm(fg_pos - refined)) <= 0.075:
+                refined = 0.25 * refined + 0.75 * fg_pos
+                hit_3d = 1
+
+        # Stage B: close-up local Qwen4 wrist Vis2CLI on articulated mechanisms, retries, low confidence, or clutter
+        need_vis = (
+            ent.get("role") in ("handle", "button", "switch", "knob")
+            or consec_traps >= 1
+            or model_conf < 0.78
+            or (fg is not None and fg.get("ambiguous", False))
+        )
+        if need_vis and wrist_vis_used < max_wrist_vis and fr_w.wrist_rgb is not None:
+            try:
+                Hw, Ww = fr_w.wrist_depth.shape[:2]
+                w_img = PIL.Image.fromarray(fr_w.wrist_rgb).resize((512, 512), PIL.Image.BILINEAR)
+                if fr_w.wrist_project_fn is not None:
+                    uv_est = fr_w.wrist_project_fn(refined)
+                    if uv_est is not None:
+                        su = int(round(uv_est[0] * (512.0 / max(1, Ww))))
+                        sv = int(round(uv_est[1] * (512.0 / max(1, Hw))))
+                        dr = PIL.ImageDraw.Draw(w_img)
+                        dr.line((su - 8, sv - 8, su + 8, sv + 8), fill=(255, 55, 55), width=3)
+                        dr.line((su - 8, sv + 8, su + 8, sv - 8), fill=(255, 55, 55), width=3)
+                        dr.text((min(450, su + 10), max(4, sv - 10)), "X_est", fill=(255, 70, 70))
+                w_prompt = WRIST_VIS2CLI_NORM1000_PROMPT.format(
+                    task=task_instruction[:160],
+                    eid=ent["id"],
+                    role=ent.get("role", "object"),
+                )
+                w_res = self.vision._call_qwen4_vision(
+                    np.asarray(w_img, dtype=np.uint8), w_prompt, max_tokens=256
+                )
+                used_vis = 1
+                w_ents = (w_res.get("parsed") or {}).get("entities") or []
+                if w_ents and isinstance(w_ents[0], dict):
+                    wc = w_ents[0].get("center")
+                    wb = w_ents[0].get("bbox")
+                    if isinstance(wc, list) and len(wc) == 2:
+                        cx_w = float(wc[0]) * (Ww / 512.0)
+                        cy_w = float(wc[1]) * (Hw / 512.0)
+                        bb_w = None
+                        if isinstance(wb, list) and len(wb) == 4:
+                            bb_w = [
+                                float(wb[0]) * (Ww / 512.0),
+                                float(wb[1]) * (Hw / 512.0),
+                                float(wb[2]) * (Ww / 512.0),
+                                float(wb[3]) * (Hw / 512.0),
+                            ]
+                        pw3, _, wmeta = fr_w.deproject_wrist_patch(cx_w, cy_w, bbox=bb_w)
+                        if pw3 is not None and float(np.linalg.norm(pw3 - tgt)) <= 0.115:
+                            refined = pw3
+                            ent["pos"] = pw3.copy()
+                            if "z_top" in wmeta and use_top_traj:
+                                ent["z_top"] = float(wmeta["z_top"])
+                                ent["z_bot"] = min(float(ent.get("z_bot", pw3[2] - 0.02)), float(wmeta["z_bot"]))
+            except Exception:
+                pass
+
+        return refined, hit_3d, used_vis
+
+    def _execute_compliant_articulation(
+        self,
+        hal: BaseManipulatorHAL,
+        cur_R: np.ndarray,
+        dvec: np.ndarray,
+        dist: float,
+        arc_deg: float,
+        gripper_close: bool,
+        vel_cmd: float,
+    ) -> Dict[str, Any]:
+        """WorldShell v5 Compliant Impedance Articulation Kernel (zero privileged joint/hinge knowledge).
+
+        Passively tracks natural hinged-door tangent deflection via proprioceptive displacement feedback,
+        and actively probes left/right/down/up/orthogonal escape tangents whenever linear motion jams.
+        """
+        engage_ee = hal.get_frame().ee_pos.copy()
+        cur_dir = dvec / max(1e-6, float(np.linalg.norm(dvec)))
+        R_work = cur_R.copy()
+        n_seg = 6
+        step_len = max(0.022, float(dist) / float(n_seg))
+        probes_used = 0
+        arc_adaptations = 0
+        last_err = 0.0
+
+        def _norm3(v: np.ndarray) -> np.ndarray:
+            n = float(np.linalg.norm(v))
+            return v / n if n > 1e-6 else cur_dir
+
+        for _ in range(n_seg):
+            if hal.is_done_budget():
+                break
+            seg_ee = hal.get_frame().ee_pos.copy()
+            if abs(arc_deg) > 1.0:
+                da = math.radians(arc_deg / float(n_seg))
+                cur_dir = _norm3(rot_z(da) @ cur_dir)
+                R_work = rot_z(da) @ R_work
+
+            wp = seg_ee + cur_dir * step_len
+            r_seg = hal.step_cartesian(
+                wp, R_work, gripper_close=gripper_close, max_substeps=22, vel_limit=vel_cmd * 0.78
+            )
+            last_err = float(r_seg["track_err"])
+            new_ee = hal.get_frame().ee_pos.copy()
+            actual_vec = new_ee - seg_ee
+            moved = float(np.linalg.norm(actual_vec))
+
+            if moved >= 0.36 * step_len:
+                # Passive compliant tangent tracking along curved door hinge or angled drawer rail
+                obs_dir = actual_vec / moved
+                if float(np.linalg.norm(cur_dir[:2])) > 0.25 and float(np.linalg.norm(obs_dir[:2])) > 0.25:
+                    c2 = cur_dir[:2] / float(np.linalg.norm(cur_dir[:2]))
+                    o2 = obs_dir[:2] / float(np.linalg.norm(obs_dir[:2]))
+                    dyaw = math.atan2(float(c2[0] * o2[1] - c2[1] * o2[0]), float(np.clip(np.dot(c2, o2), -1.0, 1.0)))
+                    dyaw_c = float(np.clip(dyaw, -0.38, 0.38))
+                    if abs(dyaw_c) > math.radians(6.0):
+                        arc_adaptations += 1
+                    R_work = rot_z(0.60 * dyaw_c) @ R_work
+                cur_dir = _norm3(0.45 * cur_dir + 0.55 * obs_dir)
+            elif probes_used < 2:
+                # Jammed against hinge/rail constraint: probe compliant escape tangents
+                probes_used += 1
+                candidates = [
+                    _norm3(rot_z(math.radians(38.0)) @ cur_dir),
+                    _norm3(rot_z(math.radians(-38.0)) @ cur_dir),
+                    _norm3(0.75 * cur_dir + np.array([0.0, 0.0, -0.65])),
+                    _norm3(0.75 * cur_dir + np.array([0.0, 0.0, 0.65])),
+                    _norm3(rot_z(math.radians(85.0)) @ cur_dir),
+                    _norm3(rot_z(math.radians(-85.0)) @ cur_dir),
+                ]
+                best_move = 0.0
+                best_dir = cur_dir
+                for cand in candidates:
+                    if hal.is_done_budget():
+                        break
+                    b_ee = hal.get_frame().ee_pos.copy()
+                    hal.step_cartesian(
+                        b_ee + cand * 0.038, R_work, gripper_close=gripper_close, max_substeps=9, vel_limit=vel_cmd * 0.75
+                    )
+                    p_ee = hal.get_frame().ee_pos.copy()
+                    pmv = float(np.linalg.norm(p_ee - b_ee))
+                    if pmv > best_move:
+                        best_move = pmv
+                        best_dir = (p_ee - b_ee) / pmv if pmv > 1e-4 else cand
+                    if pmv >= 0.015:
+                        break
+                if best_move >= 0.008:
+                    if float(np.linalg.norm(cur_dir[:2])) > 0.25 and float(np.linalg.norm(best_dir[:2])) > 0.25:
+                        c2 = cur_dir[:2] / float(np.linalg.norm(cur_dir[:2]))
+                        o2 = best_dir[:2] / float(np.linalg.norm(best_dir[:2]))
+                        dyaw = float(np.clip(math.atan2(float(c2[0] * o2[1] - c2[1] * o2[0]), float(np.clip(np.dot(c2, o2), -1.0, 1.0))), -0.55, 0.55))
+                        R_work = rot_z(0.65 * dyaw) @ R_work
+                    cur_dir = _norm3(best_dir)
+                    arc_adaptations += 1
+
+        final_ee = hal.get_frame().ee_pos.copy()
+        total_disp = float(np.linalg.norm(final_ee - engage_ee))
+        return {
+            "total_disp": total_disp,
+            "final_pos": final_ee,
+            "final_R": R_work,
+            "track_err": last_err,
+            "arc_adaptations": arc_adaptations,
+            "blocked": bool(total_disp < max(0.030, 0.26 * float(dist))),
+        }
+
     def run_episode(
         self,
         hal: BaseManipulatorHAL,
@@ -580,6 +797,9 @@ class WorldShellV4UniversalAgent:
         cli_patches_applied = 0
         pure_text_turns = 0
         total_turns = 0
+        wrist_align_3d_hits = 0
+        wrist_vis2cli_calls = 0
+        compliant_arc_adaptations = 0
         ttft_list: List[float] = []
         transcript: List[str] = []
 
@@ -714,19 +934,37 @@ class WorldShellV4UniversalAgent:
                         if ent["role"] == "object" and float(np.linalg.norm(ray_xy)) > 0.5:
                             inward = min(0.018, 0.30 * float(np.min(ent["extent"][:2])))
                             tgt_xy = tgt_xy + ray_xy * inward
-                        z_grasp = max(ent["z_bot"] + 0.010, min(tgt[2] - 0.016, ent["z_top"] - 0.020))
-                        if abs(off[2]) > 1e-4:
-                            z_grasp = z_grasp + off[2]
                         pre = np.array([tgt_xy[0], tgt_xy[1], max(tgt[2], ent["z_top"]) + 0.12 + clear_z_add])
-                        grasp_p = np.array([tgt_xy[0], tgt_xy[1], z_grasp])
                     else:
                         # Front/side standoff along reverse approach vector
                         fwd = R_des[:, 2]
                         pre = tgt - fwd * 0.10 + np.array([0.0, 0.0, 0.01])
-                        grasp_p = tgt + fwd * 0.015
+
+                    r1 = hal.step_cartesian(pre, R_des, gripper_close=False, vel_limit=vel_cmd)
+                    # WorldShell v5 Eye-in-Hand wrist RGB-D 3D + local Vis2CLI alignment at standoff!
+                    tgt_w, w3d, wvis = self._wrist_align_target(
+                        hal, task_instruction, ent, tgt, use_top_traj, model_conf, consec_traps, wrist_vis2cli_calls
+                    )
+                    wrist_align_3d_hits += w3d
+                    wrist_vis2cli_calls += wvis
+                    if yaw_raw == "auto" and use_top_traj and w3d:
+                        yaw_rad = math.radians(ent["yaw_deg"])
+                        R_des = _orientation_for_approach(
+                            approach, tgt_w, hal.get_frame().ee_pos, hal.default_top_rot, yaw_rad=yaw_rad, entity_role=ent["role"]
+                        )
+
+                    if use_top_traj:
+                        if w3d or wvis:
+                            tgt_xy = tgt_w[:2].copy()
+                        z_grasp = max(ent["z_bot"] + 0.010, min(tgt_w[2] - 0.016, ent["z_top"] - 0.020))
+                        if abs(off[2]) > 1e-4:
+                            z_grasp = z_grasp + off[2]
+                        grasp_p = np.array([tgt_xy[0], tgt_xy[1], z_grasp])
+                    else:
+                        fwd = R_des[:, 2]
+                        grasp_p = tgt_w + fwd * 0.015
 
                     last_cmd_pos = grasp_p.copy()
-                    r1 = hal.step_cartesian(pre, R_des, gripper_close=False, vel_limit=vel_cmd)
                     r2 = hal.step_cartesian(grasp_p, R_des, gripper_close=False, vel_limit=vel_cmd * 0.85)
                     gr = hal.actuate_gripper(close=True, steps=14)
                     lift_p = grasp_p + np.array([0.0, 0.0, 0.10 + clear_z_add]) if use_top_traj else grasp_p
@@ -738,7 +976,7 @@ class WorldShellV4UniversalAgent:
                         holding_id = eid
                         if ent["role"] == "object":
                             cli_rt.clear_entity_anchor(eid)
-                        fb = f"OK grasped #{eid} span={gr['span_m']:.3f}m track_err={r2['track_err']*1000:.0f}mm"
+                        fb = f"OK grasped #{eid} span={gr['span_m']:.3f}m track_err={r2['track_err']*1000:.0f}mm (wrist_3d={w3d},vis={wvis})"
                     else:
                         trap_flag = True
                         fb = f"[TRAP_GRASP_MISS] #{eid} closed_span={gr['span_m']:.3f}m track_err={r2['track_err']*1000:.0f}mm"
@@ -813,26 +1051,31 @@ class WorldShellV4UniversalAgent:
 
                     hal.actuate_gripper(close=False, steps=6)
                     fwd = R_des[:, 2]
-                    pre = tgt - fwd * 0.09 if approach != "top" else tgt + np.array([0.0, 0.0, 0.10])
+                    pre = tgt - fwd * 0.10 if approach != "top" else tgt + np.array([0.0, 0.0, 0.11])
                     hal.step_cartesian(pre, R_des, gripper_close=False, vel_limit=vel_cmd)
-                    r_reach = hal.step_cartesian(tgt, R_des, gripper_close=False, vel_limit=vel_cmd * 0.8)
-                    hal.actuate_gripper(close=True, steps=10)
+                    # WorldShell v5 Eye-in-Hand handle lock before engagement
+                    tgt, w3d, wvis = self._wrist_align_target(
+                        hal, task_instruction, ent, tgt, (approach == "top"), model_conf, consec_traps, wrist_vis2cli_calls
+                    )
+                    wrist_align_3d_hits += w3d
+                    wrist_vis2cli_calls += wvis
+                    reach_p = (tgt + fwd * 0.012) if approach != "top" else (tgt - np.array([0.0, 0.0, 0.012]))
+                    r_reach = hal.step_cartesian(reach_p, R_des, gripper_close=False, vel_limit=vel_cmd * 0.8)
+                    gr_h = hal.actuate_gripper(close=True, steps=12)
+                    # If jaws closed completely empty in front of a recessed handle, advance +2.2cm and re-grip once
+                    if not gr_h["holding"] and not r_reach["blocked"]:
+                        hal.actuate_gripper(close=False, steps=6)
+                        deeper_p = reach_p + (fwd * 0.022 if approach != "top" else np.array([0.0, 0.0, -0.018]))
+                        r_reach = hal.step_cartesian(deeper_p, R_des, gripper_close=False, max_substeps=20, vel_limit=vel_cmd * 0.7)
+                        hal.actuate_gripper(close=True, steps=12)
 
-                    # Multi-waypoint compliant pull (linear or hinged arc)
-                    n_seg = 4
-                    cur_R = R_des
-                    r_pull = {"track_err": 0.0, "blocked": False}
-                    for seg in range(1, n_seg + 1):
-                        frac = seg / float(n_seg)
-                        if abs(arc_deg) > 1.0:
-                            ang = math.radians(arc_deg * frac)
-                            seg_dir = rot_z(ang * 0.5) @ dvec
-                            cur_R = rot_z(ang) @ R_des
-                            wp = tgt + seg_dir * (dist * frac)
-                        else:
-                            wp = tgt + dvec * (dist * frac)
-                        last_cmd_pos = wp.copy()
-                        r_pull = hal.step_cartesian(wp, cur_R, gripper_close=True, max_substeps=22, vel_limit=vel_cmd * 0.8)
+                    # WorldShell v5 Compliant Impedance Arc / Tangent Search Pull
+                    art = self._execute_compliant_articulation(
+                        hal, cur_R=R_des, dvec=dvec, dist=dist, arc_deg=arc_deg, gripper_close=True, vel_cmd=vel_cmd
+                    )
+                    compliant_arc_adaptations += int(art["arc_adaptations"])
+                    cur_R = art["final_R"]
+                    last_cmd_pos = art["final_pos"].copy()
 
                     if do_rel:
                         hal.actuate_gripper(close=False, steps=8)
@@ -842,12 +1085,12 @@ class WorldShellV4UniversalAgent:
                         holding_id = hid
                     gate.mark_physical_action()
                     ent["pos"] = last_cmd_pos.copy()
-                    blocked_flag = bool(r_reach["blocked"] or r_pull["blocked"])
+                    blocked_flag = bool(r_reach["blocked"] or art["blocked"])
                     if blocked_flag:
                         trap_flag = True
-                        fb = f"[TRAP_BLOCKED] pull #{hid} dist={dist:.2f}m track_err={r_pull['track_err']*1000:.0f}mm"
+                        fb = f"[TRAP_BLOCKED] pull #{hid} moved={art['total_disp']:.3f}m/{dist:.2f}m arc_adapt={art['arc_adaptations']}"
                     else:
-                        fb = f"OK pulled #{hid} by {dist:.2f}m track_err={r_pull['track_err']*1000:.0f}mm"
+                        fb = f"OK pulled #{hid} moved={art['total_disp']:.3f}m arc_adapt={art['arc_adaptations']} (wrist={w3d+wvis})"
 
             elif verb == "push_vec":
                 tid = self._resolve_entity(pos_args[0] if pos_args else flags.get("target", ""), entities)
@@ -866,24 +1109,42 @@ class WorldShellV4UniversalAgent:
                     R_des = _orientation_for_approach(approach, tgt, fr.ee_pos, hal.default_top_rot)
                     hal.actuate_gripper(close=True, steps=6)
 
-                    # Start behind target opposite push direction
-                    pre_start = tgt - dvec * 0.07 + np.array([0.0, 0.0, 0.03 if abs(dvec[2]) < 0.5 else 0.0])
-                    contact_start = tgt - dvec * 0.02
-                    end_p = tgt + dvec * dist
-                    last_cmd_pos = end_p.copy()
-
+                    # Start behind target opposite push direction, align with wrist camera, then push compliantly
+                    pre_start = tgt - dvec * 0.08 + np.array([0.0, 0.0, 0.03 if abs(dvec[2]) < 0.5 else 0.0])
                     hal.step_cartesian(pre_start, R_des, gripper_close=True, vel_limit=vel_cmd)
+                    tgt, w3d, wvis = self._wrist_align_target(
+                        hal, task_instruction, ent, tgt, (approach == "top"), model_conf, consec_traps, wrist_vis2cli_calls
+                    )
+                    wrist_align_3d_hits += w3d
+                    wrist_vis2cli_calls += wvis
+                    contact_start = tgt - dvec * 0.018
                     hal.step_cartesian(contact_start, R_des, gripper_close=True, vel_limit=vel_cmd * 0.85)
-                    r_push = hal.step_cartesian(end_p, R_des, gripper_close=True, max_substeps=32, vel_limit=vel_cmd * 0.75)
-                    hal.step_cartesian(end_p + np.array([0.0, 0.0, 0.08]), R_des, gripper_close=True, vel_limit=vel_cmd)
+
+                    if dist >= 0.07 and abs(dvec[2]) < 0.75:
+                        art = self._execute_compliant_articulation(
+                            hal, cur_R=R_des, dvec=dvec, dist=dist, arc_deg=0.0, gripper_close=True, vel_cmd=vel_cmd
+                        )
+                        compliant_arc_adaptations += int(art["arc_adaptations"])
+                        end_p = art["final_pos"].copy()
+                        blocked_flag = bool(art["blocked"])
+                        disp_m = float(art["total_disp"])
+                        err_mm = art["track_err"] * 1000.0
+                    else:
+                        end_p = tgt + dvec * dist
+                        r_push = hal.step_cartesian(end_p, R_des, gripper_close=True, max_substeps=32, vel_limit=vel_cmd * 0.75)
+                        blocked_flag = bool(r_push["blocked"])
+                        disp_m = dist
+                        err_mm = r_push["track_err"] * 1000.0
+
+                    last_cmd_pos = end_p.copy()
+                    hal.step_cartesian(hal.get_frame().ee_pos + np.array([0.0, 0.0, 0.08]), R_des, gripper_close=True, vel_limit=vel_cmd)
                     gate.mark_physical_action()
                     ent["pos"] = end_p.copy()
-                    blocked_flag = bool(r_push["blocked"])
                     if blocked_flag:
                         trap_flag = True
-                        fb = f"[TRAP_BLOCKED] push #{tid} track_err={r_push['track_err']*1000:.0f}mm"
+                        fb = f"[TRAP_BLOCKED] push #{tid} moved={disp_m:.3f}m track_err={err_mm:.0f}mm"
                     else:
-                        fb = f"OK pushed #{tid} dist={dist:.2f}m track_err={r_push['track_err']*1000:.0f}mm"
+                        fb = f"OK pushed #{tid} moved={disp_m:.3f}m track_err={err_mm:.0f}mm"
 
             elif verb == "turn_vec":
                 kid = self._resolve_entity(pos_args[0] if pos_args else flags.get("target", ""), entities)
@@ -899,6 +1160,11 @@ class WorldShellV4UniversalAgent:
                     hal.actuate_gripper(close=False, steps=6)
                     pre = tgt + np.array([0.0, 0.0, 0.09]) if approach == "top" else tgt - R_des[:, 2] * 0.08
                     hal.step_cartesian(pre, R_des, gripper_close=False, vel_limit=vel_cmd)
+                    tgt, w3d, wvis = self._wrist_align_target(
+                        hal, task_instruction, ent, tgt, (approach == "top"), model_conf, consec_traps, wrist_vis2cli_calls
+                    )
+                    wrist_align_3d_hits += w3d
+                    wrist_vis2cli_calls += wvis
                     hal.step_cartesian(tgt, R_des, gripper_close=False, vel_limit=vel_cmd * 0.8)
                     hal.actuate_gripper(close=True, steps=10)
                     # Rotate wrist around tool approach axis
@@ -1004,12 +1270,12 @@ class WorldShellV4UniversalAgent:
                 )
 
         wall_s = time.perf_counter() - t0_wall
-        vlm_calls = 1 + gate.sparse_calls_used
+        vlm_calls = 1 + gate.sparse_calls_used + wrist_vis2cli_calls
         ctrl_steps = max(1, hal.get_steps_used())
         # Pure-text step ratio: physical steps driven without any runtime vision call
-        pure_pct = 100.0 * max(0, ctrl_steps - gate.sparse_calls_used) / float(ctrl_steps)
+        pure_pct = 100.0 * max(0, ctrl_steps - gate.sparse_calls_used - wrist_vis2cli_calls) / float(ctrl_steps)
         return {
-            "agent": "WorldShellV4UniversalAgent",
+            "agent": "WorldShellV5UniversalAgent",
             "suite": hal.suite_name,
             "task": task_instruction,
             "vision_backend": "qwen4_local",
@@ -1017,6 +1283,9 @@ class WorldShellV4UniversalAgent:
             "local_qwen4_vision_calls": vlm_calls,
             "vlm_cost_usd": 0.0,
             "sparse_calls_used": gate.sparse_calls_used,
+            "wrist_align_3d_hits": wrist_align_3d_hits,
+            "wrist_vis2cli_calls": wrist_vis2cli_calls,
+            "compliant_arc_adaptations": compliant_arc_adaptations,
             "calls_conf_gate": gate.calls_conf_gate,
             "calls_blocked": gate.calls_blocked,
             "calls_2trap": gate.calls_2trap,

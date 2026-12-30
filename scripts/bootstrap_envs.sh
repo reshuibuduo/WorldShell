@@ -32,7 +32,7 @@ setup_libero() {
   [ -d "${WS}/LIBERO/.git" ] || git clone --depth 1 https://github.com/Lifelong-Robot-Learning/LIBERO.git "${WS}/LIBERO"
   [ -x "${WS}/libero_venv/bin/python" ] || uv venv --python 3.10 "${WS}/libero_venv"
   uv pip install --python "${WS}/libero_venv/bin/python" \
-    "numpy<2" scipy mujoco "robosuite==1.4.1" bddl easydict cloudpickle gym \
+    "numpy<2" scipy "mujoco==3.1.6" "robosuite==1.4.1" bddl easydict cloudpickle gym \
     opencv-python-headless pillow openai pyyaml imageio imageio-ffmpeg h5py matplotlib tqdm future termcolor
   uv pip install --python "${WS}/libero_venv/bin/python" --index-url https://download.pytorch.org/whl/cpu torch
   uv pip install --python "${WS}/libero_venv/bin/python" --no-deps -e "${WS}/LIBERO"
@@ -96,7 +96,7 @@ setup_robocasa() {
     cd /tmp
     "${WS}/robocasa_venv/bin/python" "${WS}/robosuite_rc/robosuite/scripts/setup_macros.py" || true
     "${WS}/robocasa_venv/bin/python" -m robocasa.scripts.setup_macros || true
-    for pack in tex fixtures_lw objs_lw objs_objaverse; do
+    for pack in tex tex_generative fixtures_lw objs_lw objs_objaverse; do
       yes | "${WS}/robocasa_venv/bin/python" -m robocasa.scripts.download_kitchen_assets --type "${pack}" || true
     done
   )

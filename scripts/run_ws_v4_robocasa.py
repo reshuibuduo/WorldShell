@@ -96,6 +96,7 @@ def _eval_one_rc_task(args_tuple: Tuple[str, str, int, str, str, str]) -> List[D
                 camera_heights=512,
                 camera_widths=512,
                 camera_depths=True,
+                generative_textures=None,
                 ignore_done=True,
                 seed=seed,
             )

@@ -160,6 +160,9 @@ class CalvinHAL(BaseManipulatorHAL):
         wrist_rgb = obs["rgb_obs"].get("rgb_gripper")
         if wrist_rgb is not None:
             wrist_rgb = np.asarray(wrist_rgb, dtype=np.uint8).copy()
+        wrist_depth = obs.get("depth_obs", {}).get("depth_gripper")
+        if wrist_depth is not None:
+            wrist_depth = np.asarray(wrist_depth, dtype=np.float32).copy()
 
         rob = np.asarray(obs["robot_obs"], dtype=np.float64)
         ee_pos = rob[0:3].copy()
@@ -194,6 +197,51 @@ class CalvinHAL(BaseManipulatorHAL):
                 return (u, v)
             return None
 
+        wrist_deproject_fn = None
+        wrist_project_fn = None
+        if wrist_depth is not None and len(getattr(self.env, "cameras", [])) > 1:
+            gcam = self.env.cameras[1]
+            vm = getattr(gcam, "view_matrix", None)
+            if vm is None:
+                vm = getattr(gcam, "viewMatrix", None)
+            pm = getattr(gcam, "projection_matrix", None)
+            if pm is None:
+                pm = getattr(gcam, "projectionMatrix", None)
+            if vm is not None:
+                Hw, Ww = wrist_depth.shape[:2]
+                Tw_wc = np.linalg.inv(np.array(vm, dtype=np.float64).reshape((4, 4)).T)
+                wfoc = float(Hw) / (2.0 * math.tan(math.radians(float(gcam.fov)) / 2.0))
+                view_m = np.array(vm, dtype=np.float64).reshape((4, 4)).T
+                persp_m = np.array(pm, dtype=np.float64).reshape((4, 4)).T if pm is not None else None
+
+                def _w_deproj(u: int, v: int, z: float) -> Optional[np.ndarray]:
+                    if not np.isfinite(z) or z <= 0.02:
+                        return None
+                    xc = (float(u) - Ww // 2) * z / wfoc
+                    yc = -(float(v) - Hw // 2) * z / wfoc
+                    return (Tw_wc @ np.array([xc, yc, -z, 1.0], dtype=np.float64))[:3]
+
+                def _w_proj(world_xyz: np.ndarray) -> Optional[Tuple[int, int]]:
+                    if persp_m is None:
+                        return None
+                    pt = np.array([world_xyz[0], world_xyz[1], world_xyz[2], 1.0], dtype=np.float64)
+                    pc = view_m @ pt
+                    if -pc[2] <= 0.02:
+                        return None
+                    wpt = persp_m @ pc
+                    if abs(wpt[-1]) < 1e-8:
+                        return None
+                    wpt = wpt / wpt[-1]
+                    wpt[:3] = (wpt[:3] + 1.0) / 2.0
+                    uu = int(math.floor(wpt[0] * Ww))
+                    vv = int(math.floor((1.0 - wpt[1]) * Hw))
+                    if 0 <= uu < Ww and 0 <= vv < Hw:
+                        return (uu, vv)
+                    return None
+
+                wrist_deproject_fn = _w_deproj
+                wrist_project_fn = _w_proj
+
         return RobotSensorFrame(
             rgb=rgb,
             depth=depth,
@@ -203,6 +251,9 @@ class CalvinHAL(BaseManipulatorHAL):
             deproject_fn=deproject_fn,
             project_fn=project_fn,
             wrist_rgb=wrist_rgb,
+            wrist_depth=wrist_depth,
+            wrist_deproject_fn=wrist_deproject_fn,
+            wrist_project_fn=wrist_project_fn,
         )
 
     def _step_rel(self, dpos_norm: np.ndarray, dorn_norm: np.ndarray, gripper_close: bool) -> Dict[str, Any]:
