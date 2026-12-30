@@ -234,7 +234,7 @@ AVAILABLE_BASE_PRIMITIVES & ATOMIC_UNITS (chainable with `;`, `$target` / `$dest
   * `carry_vec --to=#<dest>[.free_slot|.cavity|.center] [--approach=top|front] [--clear_z=0.14]`
   * `pull_vec #<handle> --dir=(dx,dy,dz) --dist=<m> [--approach=front|top]`
   * `push_vec #<id> --dir=(dx,dy,dz) --dist=<m> [--approach=top|front]`
-  * `turn_vec #<knob> --deg=<deg>` | `release_vec` | `base_unit --to=#<id>`
+  * `turn_vec #<knob> --deg=<deg>` | `release_vec`{mobile_base_hint}
 - Fine Tier-0 atomic units (combine with closed-loop primitives for multi-factor skills, e.g. in-place rotation or pre-shaped rim pinch!):
   * `jaw_unit [--state=open|close] [--width=<0.00..0.08>] [--force=gentle|firm|max]`
   * `pose_unit [--anchor=$target[.center|.rim|.handle|.cavity|.free_slot]] [--rel=(dx,dy,dz)] [--approach=top|front] [--yaw=auto|radial|minor_axis]`
@@ -639,7 +639,8 @@ class WorldShellV4UniversalAgent:
         turn_idx: int,
     ) -> Dict[str, Any]:
         fr = hal.get_frame()
-        overlay = _render_generic_overlay(fr, entities, last_cmd_pos)
+        overlay_cmd_pos = None if reason == "pre_done_audit" else last_cmd_pos
+        overlay = _render_generic_overlay(fr, entities, overlay_cmd_pos)
         oh, ow = overlay.shape[:2]
         prompt = UNIVERSAL_VIS2CLI_PATCH_NORM1000_PROMPT.format(
             task=task_instruction,
@@ -974,6 +975,7 @@ class WorldShellV4UniversalAgent:
             embodiment_spec=embodiment_spec,
             axes_hint=axes_hint or "up=+Z",
             probed_entities_block=probed_block,
+            mobile_base_hint=(" | `base_unit --to=#<id>` (ONLY when reach_xy > 0.78m)" if hal.has_mobile_base else " (FIXED-BASE ARM: NEVER emit base_unit or nav_vec!)"),
             class_names=list(ontology.classes.keys())[:18],
             verb_names=list(ontology.composite_verbs.keys())[:12],
         )
@@ -1508,25 +1510,28 @@ class WorldShellV4UniversalAgent:
                                     ent_s["extent"] = ext_s
                         seg_fb = f"OK sense_unit #{sid} class={ent_s['cli_class']} wrist={int(ok_w)}"
 
-                elif verb in ("base_unit", "nav_vec") and hal.has_mobile_base:
-                    atomic_units_executed += 1
-                    to_id = self._resolve_entity(flags.get("to") or (pos_args[0] if pos_args else ""), entities)
-                    standoff = _safe_float(flags.get("standoff"), 0.65)
-                    if to_id and fr.base_pos is not None:
-                        ent_p = entities[to_id]["pos"]
-                        dxy = ent_p[:2] - fr.base_pos[:2]
-                        dist_xy = float(np.linalg.norm(dxy))
-                        step_d = max(0.0, dist_xy - standoff)
-                        dx = float(dxy[0] / max(dist_xy, 1e-4) * step_d)
-                        dy = float(dxy[1] / max(dist_xy, 1e-4) * step_d)
-                        des_yaw = math.atan2(float(dxy[1]), float(dxy[0]))
-                        dyaw = (des_yaw - float(fr.base_yaw) + math.pi) % (2.0 * math.pi) - math.pi
-                        r_nav = hal.step_mobile_base(dx, dy, float(dyaw))
+                elif verb in ("base_unit", "nav_vec"):
+                    if not hal.has_mobile_base:
+                        seg_fb = "OK fixed-base manipulator (no base move needed)"
                     else:
-                        dv = _parse_vec3(flags.get("delta"))
-                        r_nav = hal.step_mobile_base(float(dv[0]), float(dv[1]), math.radians(float(dv[2])))
-                    gate.mark_physical_action()
-                    seg_fb = f"OK base_unit {r_nav}"
+                        atomic_units_executed += 1
+                        to_id = self._resolve_entity(flags.get("to") or (pos_args[0] if pos_args else ""), entities)
+                        standoff = _safe_float(flags.get("standoff"), 0.65)
+                        if to_id and fr.base_pos is not None:
+                            ent_p = entities[to_id]["pos"]
+                            dxy = ent_p[:2] - fr.base_pos[:2]
+                            dist_xy = float(np.linalg.norm(dxy))
+                            step_d = max(0.0, dist_xy - standoff)
+                            dx = float(dxy[0] / max(dist_xy, 1e-4) * step_d)
+                            dy = float(dxy[1] / max(dist_xy, 1e-4) * step_d)
+                            des_yaw = math.atan2(float(dxy[1]), float(dxy[0]))
+                            dyaw = (des_yaw - float(fr.base_yaw) + math.pi) % (2.0 * math.pi) - math.pi
+                            r_nav = hal.step_mobile_base(dx, dy, float(dyaw))
+                        else:
+                            dv = _parse_vec3(flags.get("delta"))
+                            r_nav = hal.step_mobile_base(float(dv[0]), float(dv[1]), math.radians(float(dv[2])))
+                        gate.mark_physical_action()
+                        seg_fb = f"OK base_unit {r_nav}"
 
                 # =========================================================================
                 # TIER-1 CLASS-AWARE PHYSICAL VECTOR VERBS
@@ -1682,8 +1687,14 @@ class WorldShellV4UniversalAgent:
                             # Preserve current downward wrist yaw during aerial carry so held bowls/pots never twist 90 deg in mid-air!
                             R_des = fr.ee_rot.copy() if float(fr.ee_rot[2, 2]) < -0.75 else _orientation_for_approach("top", tgt, fr.ee_pos, hal.default_top_rot, yaw_rad=0.0)
                             surf_z = max(float(tgt[2]), float(dest["z_top"]))
-                            drop_z = surf_z + held_dz + 0.018
-                            pre_z = max(surf_z + cz, drop_z + 0.08)
+                            if dest.get("cli_class") == "deep_receptacle":
+                                # For tall-walled baskets/caddies/bins, dest["z_top"] is ALREADY the upper rim/handle 12cm above floor!
+                                floor_z = float(dest.get("z_bot", surf_z - 0.08))
+                                drop_z = max(floor_z + held_dz + 0.025, surf_z + 0.016)
+                            else:
+                                # Flat support (plate, stove burner, table): keep held object's bottom 1.6cm above support surface
+                                drop_z = surf_z + held_dz + 0.016
+                            pre_z = max(surf_z + cz, drop_z + 0.07)
                             cur_up = np.array([fr.ee_pos[0], fr.ee_pos[1], max(fr.ee_pos[2] + 0.06, pre_z - 0.04)])
                             pre = np.array([tgt[0], tgt[1], pre_z])
                             drop_p = np.array([tgt[0], tgt[1], drop_z])

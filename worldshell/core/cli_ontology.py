@@ -630,19 +630,31 @@ class CLIOntologyEngine:
                         chosen = "compact_solid"
 
         spec = dict(self.classes[chosen])
-        # Geometry & hollow-relief driven span_fit factor: parallel Panda jaws open max ~0.078m!
-        is_hollow_wide = (cav_drop >= 0.018 and min_xy > 0.055) or (min_xy > 0.072)
+        # Geometry & hollow-relief driven span_fit factor: ONLY require .rim on genuinely hollow vessels (or objects >8.0cm exceeding max Panda jaw opening)!
+        is_truly_hollow = (cav_drop >= 0.016 and min_xy > 0.055) or any(hk in eid.lower() for hk in hollow_kws)
         span_fit = "direct"
-        if chosen in ("rimmed_hollow", "handled_vessel") or (spec.get("role_hint") == "object" and is_hollow_wide):
+        if chosen in ("rimmed_hollow", "handled_vessel") and is_truly_hollow:
             span_fit = "rim_required"
             spec["grasp_site"] = "rim"
             spec["yaw_mode"] = "radial"
             if "rim" not in spec.get("sites", []):
                 spec["sites"] = ["rim"] + list(spec.get("sites", ["center"]))
             spec["pre_jaw_m"] = min(float(spec.get("pre_jaw_m", 0.054)), 0.056)
+        elif spec.get("role_hint") == "object" and min_xy > 0.082 and is_truly_hollow:
+            span_fit = "rim_required"
+            spec["grasp_site"] = "rim"
+            spec["yaw_mode"] = "radial"
+            if "rim" not in spec.get("sites", []):
+                spec["sites"] = ["rim"] + list(spec.get("sites", ["center"]))
+            spec["pre_jaw_m"] = 0.054
         elif spec.get("role_hint") == "object":
-            # Pre-shape jaw width tightly around compact object (+2.6cm margin, clamped to [0.038, 0.078])
-            spec["pre_jaw_m"] = float(np.clip(min_xy + 0.026, 0.038, 0.078))
+            # Solid box/book/can/block: grasp .center across minor_axis with pre-shaped jaw aperture!
+            if chosen in ("rimmed_hollow", "handled_vessel") and not is_truly_hollow:
+                chosen = "compact_solid"
+                spec = dict(self.classes[chosen])
+            spec["grasp_site"] = "center"
+            spec["yaw_mode"] = "minor_axis"
+            spec["pre_jaw_m"] = float(np.clip(min_xy + 0.026, 0.040, 0.078))
         spec["span_fit"] = span_fit
         spec["cavity_drop_m"] = round(cav_drop, 4)
         return chosen, spec
