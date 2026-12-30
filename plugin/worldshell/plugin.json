@@ -1,7 +1,7 @@
 {
   "name": "worldshell",
   "displayName": "WorldShell",
-  "version": "0.5.2",
+  "version": "0.5.5",
   "description": "Compile physical robot manipulation workspaces into a Phase-0 probed, self-growing Vis2CLI Motion-Vector Shell for pure-text LLMs across LADDER, LIBERO, CALVIN, RoboCasa365, and DexArena.",
   "logo": "assets/logo.svg",
   "author": {

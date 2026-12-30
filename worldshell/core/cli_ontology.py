@@ -428,13 +428,18 @@ class CLIOntologyEngine:
         except Exception:
             pass
 
-    def promote_verified_growth(self) -> int:
-        """Persist newly defined classes/verbs ONLY after a real non-privileged physical transition succeeded."""
-        if not self._pending_unverified_classes and not self._pending_unverified_verbs:
+    def promote_verified_growth(self, executed_verbs: Optional[Sequence[str]] = None) -> int:
+        """Persist newly defined classes and ONLY those newly defined composite verbs that were ACTUALLY
+        executed on this turn and achieved a verified non-privileged physical transition (zero bystander pollution!).
+        """
+        exec_set = set(v.lower() for v in (executed_verbs or []))
+        ready_verbs = [vn for vn in self._pending_unverified_verbs if vn in exec_set]
+        if not self._pending_unverified_classes and not ready_verbs:
             return 0
         if not self.persist_path:
             self._pending_unverified_classes.clear()
-            self._pending_unverified_verbs.clear()
+            for vn in ready_verbs:
+                self._pending_unverified_verbs.remove(vn)
             return 0
         promoted = 0
         try:
@@ -451,10 +456,11 @@ class CLIOntologyEngine:
                         if cn in self.classes:
                             gc[cn] = self.classes[cn]
                             promoted += 1
-                    for vn in self._pending_unverified_verbs:
+                    for vn in ready_verbs:
                         vspec = self.composite_verbs.get(vn)
-                        # Strict non-privileged invariant: forbid persisting absolute scene --pos=(x,y,z)
-                        if vspec and "--pos=" not in str(vspec.get("body", "")):
+                        body_s = str((vspec or {}).get("body", ""))
+                        # Strict non-privileged invariant: forbid persisting absolute --pos= or hardcoded world --dir=
+                        if vspec and "--pos=" not in body_s and "--dir=(" not in body_s:
                             gv[vn] = vspec
                             promoted += 1
                     f.seek(0)
@@ -466,7 +472,9 @@ class CLIOntologyEngine:
         except Exception:
             pass
         self._pending_unverified_classes.clear()
-        self._pending_unverified_verbs.clear()
+        for vn in ready_verbs:
+            if vn in self._pending_unverified_verbs:
+                self._pending_unverified_verbs.remove(vn)
         return promoted
 
     def register_class(self, class_name: str, spec: Dict[str, Any], source: str = "runtime") -> str:
@@ -658,6 +666,9 @@ class CLIOntologyEngine:
         for pname, val in bindings.items():
             clean_v = val if val.startswith("#") or pname not in ("target", "dest", "obj", "handle") else f"#{val}"
             body = body.replace(f"${pname}", clean_v)
+        # Never allow unresolved $var placeholders to leak into execution
+        if re.search(r"\$[a-zA-Z_]", body):
+            return None
         return split_cli_pipeline(body)
 
     def format_ontology_header(self) -> str:
@@ -885,9 +896,13 @@ def resolve_entity_sub_anchor(
                             best_z = qz
                             best_xy = np.median(qarr[:, :2], axis=0)
                 if best_xy is not None:
-                    # Blend 65% toward open quadrant, 35% toward container center to stay safely inside rim walls
-                    slot_pos[:2] = 0.35 * base_pos[:2] + 0.65 * best_xy
-                    info["used_freeslot"] = True
+                    # Clamp shift from volumetric container center to <=2.8cm (or 24% of min width) so oblique wall pixels never drop onto container rim!
+                    raw_delta = best_xy - base_pos[:2]
+                    d_norm = float(np.linalg.norm(raw_delta))
+                    max_shift = min(0.028, 0.24 * float(min(ext[0], ext[1])))
+                    if d_norm > 1e-4:
+                        slot_pos[:2] = base_pos[:2] + raw_delta * (min(d_norm, max_shift) / d_norm)
+                        info["used_freeslot"] = True
         return slot_pos, info
 
     if st == "cavity":

@@ -108,35 +108,33 @@ BASE_UNIVERSAL_VERBS = [
 UNIVERSAL_SYSTEM_PROMPT = """You are an embodied robot operator controlling a real-sensor manipulator strictly through `WorldShell v5` (Self-Growing Multi-Factor `Vis2CLI` + Composable Fundamental CLI Atomic Units).
 You operate in pure-text CLI mode (`0` runtime vision tokens). The TOOL automatically uses the `eye_in_hand` wrist RGB-D sensor at pre-contact standoff AND opens 1 sparse global visual frame whenever your confidence is low (`conf < 0.72`) OR physical telemetry flags an anomaly (`[TRAP_BLOCKED]`, `2-TRAP`, or pre-`done` audit), reverse-patching CLI classes, factors, sub-anchors, guardrails, and verbs!
 
-OUTPUT FORMAT (STRICT — emit EXACTLY ONE raw CLI command or `;`-chained atomic-unit pipeline followed by `| conf=0.xx`, NO prose, NO markdown, NO `{`):
-  grasp_vec #black_bowl.rim --vel=0.20 | conf=0.90
-  jaw_unit --width=0.050 ; pose_unit --anchor=#mug.rim --rel=(0,0,0.10) --yaw=radial ; pose_unit --anchor=#mug.rim --rel=(0,0,-0.018) ; jaw_unit --state=close --force=firm ; pose_unit --rel=(0,0,0.12) | conf=0.88
+OUTPUT FORMAT (STRICT — emit EXACTLY ONE raw CLI command or `;`-chained pipeline followed by `| conf=0.xx`, NO prose, NO markdown, NO `{`, NO square brackets `[` around flags):
+  grasp_vec #black_bowl.rim --approach=top --vel=0.20 | conf=0.90
+  grasp_vec #red_block.center --approach=top ; wrist_unit --dyaw=90 ; release_vec | conf=0.88
 
 CONFIDENCE CALIBRATION RULE:
 - Emit high `conf=0.82..0.96` when 3D coordinates & CLI factors are fresh and the subgoal is clear.
 - Emit low `conf=0.35..0.65` whenever uncertain about handle/button/object alignment, door opening state, or previous step outcome — the TOOL opens 1 sparse frame BEFORE executing a risky move!
 
-TIER-0 FUNDAMENTAL CLI ATOMIC UNITS (`;`-composable sub-primitives with fine physical factors):
-- `jaw_unit [--state=open|close] [--width=<0.00..0.08>] [--force=gentle|firm|max]` : Pre-shape parallel jaw aperture in metres (prevents colliding with neighbors!) or close with controlled force.
-- `pose_unit [--anchor=#id[.site]] [--rel=(dx,dy,dz)] [--offset=(ox,oy,oz)] [--approach=top|front|side] [--pitch=<deg>] [--roll=<deg>] [--yaw=<deg|auto|radial>] [--speed=<m/s>] [--stiffness=soft|med|stiff]` : Smooth SE(3) micro-trajectory addressing sub-anchors (`.center`, `.rim`, `.handle`, `.cavity`, `.free_slot`, `.side`).
-- `wrist_unit [--dyaw=<deg>] [--dpitch=<deg>] [--droll=<deg>]` : Pure 3-axis wrist rotation around TCP.
-- `compliance_unit --dir=(dx,dy,dz) --dist=<m> [--mode=hinge_arc|linear_rail|probe_contact] [--arc_deg=<deg>]` : Force/displacement-adaptive contact unit (tracks unknown door hinges, drawer rails, or stops on surface touch).
-- `sense_unit --target=#id [--cam=wrist|global]` : Refresh 3D sub-anchors & physical factors using wrist/global RGB-D.
-- `base_unit --to=#id [--standoff=0.65] | --delta=(dx,dy,dyaw_deg)` : Mobile base move (when mobile base is active).
-
-TIER-1 CLASS-AWARE VECTOR VERBS & TIER-2 SELF-GROWING CLI DEFINITIONS:
+PRIMARY CLOSED-LOOP CLASS-AWARE VECTOR VERBS (ALWAYS PREFER THESE FOR CONTACT, PICK, PLACE, PUSH & PULL!):
 1. `grasp_vec #<id>[.center|.rim|.handle|.side] [--approach=top|front|side] [--width=<m>] [--offset=(dx,dy,dz)] [--yaw=<deg|auto|radial>] [--vel=0.22]`
-   Automatically consults `#id`'s CLI Class (`span_fit=rim_required` on bowls/pots/pans/wide items >7.2cm pinches `.rim` radially with pre-shaped `pre_jaw`!). ALWAYS use `--approach=top` for freestanding tabletop items.
+   Automatically consults `#id`'s CLI Class (`span_fit=rim_required` on bowls/pots/pans/wide items >7.2cm pinches `.rim` radially with pre-shaped `pre_jaw` and wrist RGB-D lock!). ALWAYS use `--approach=top` for freestanding tabletop items.
 2. `carry_vec --to=#<dest>[.free_slot|.cavity|.center] [--approach=top|front] [--offset=(dx,dy,dz)] [--clear_z=0.14] [--release=true|false]`
-   Using `.free_slot` places into an unoccupied low-Z region inside a basket/plate/drawer so a 2nd object never bounces off the 1st! Use `.cavity` / `--approach=front` for drawers under cabinets, microwaves, ovens, shelves.
+   Using `.free_slot` places into an unoccupied low-Z region inside a basket/plate/drawer so a 2nd object never bounces off the 1st! Use `.cavity` `--approach=front` for drawers under cabinets, microwaves, ovens, shelves.
 3. `pull_vec #<handle_id> --dir=(dx,dy,dz) --dist=<m> [--approach=front|top] [--arc_deg=<deg>] [--release=true]`
-   Wrist-aligned compliant impedance pull (auto-adapts along hinged door arcs & drawer rails).
+   Wrist-aligned compliant impedance pull with automatic recessed-handle re-grip (adapts along hinged door arcs & drawer rails).
 4. `push_vec #<id> --dir=(dx,dy,dz) --dist=<m> [--approach=top|front] [--offset=(dx,dy,dz)]`
-   Press buttons (`--dir=(0,0,-1) --dist=0.05`), slide blocks/sliders, or compliantly push open doors/drawers shut.
+   Closed-loop wrist-aligned press/slide/close: press buttons (`--dir=(0,0,-1) --dist=0.05`), flip switches/levers, slide blocks or sliding doors, or compliantly push open doors/drawers shut!
 5. `turn_vec #<knob_id> --deg=<deg> [--approach=top|front]` | `move_vec --vec=(dx,dy,dz)` | `release_vec` | `park` | `probe_contact #<id>` | `done`
-6. SELF-GROWTH META-UNITS (extend the CLI ontology whenever a novel object geometry or multi-step micro-skill is needed!):
-   - `def_class <class_name> --base=<parent> [--grasp_site=rim|center|handle|cavity|free_slot] [--pre_jaw=0.05] [--approach=top|front] [--compliance=hinge_arc|linear_rail|probe_contact] [--keywords=k1,k2]`
-   - `def_cli <verb_name> --body="jaw_unit --width=0.05 ; pose_unit --anchor=$target.rim ..."` (can be invoked immediately!)
+
+TIER-0 FUNDAMENTAL CLI ATOMIC UNITS & SELF-GROWTH META-UNITS (use to compose multi-factor skills with `;`, in-hand wrist rotations, jaw pre-shaping, or new reusable verbs — NEVER replace a single `push_vec`/`pull_vec` with blind open-loop `pose_unit --rel` guesses!):
+- `jaw_unit [--state=open|close] [--width=<0.00..0.08>] [--force=gentle|firm|max]` : Pre-shape parallel jaw aperture in metres or close/open jaws.
+- `pose_unit [--anchor=#id[.site]] [--rel=(dx,dy,dz)] [--offset=(ox,oy,oz)] [--approach=top|front|side] [--pitch=<deg>] [--roll=<deg>] [--yaw=<deg|auto|radial>] [--speed=<m/s>]` : SE(3) micro-step relative to sub-anchors (`.center`, `.rim`, `.handle`, `.cavity`, `.free_slot`, `.side`).
+- `wrist_unit [--dyaw=<deg>] [--dpitch=<deg>] [--droll=<deg>]` : Pure 3-axis wrist rotation around TCP (ideal for rotating held blocks/objects!).
+- `compliance_unit --dir=(dx,dy,dz) --dist=<m> [--mode=hinge_arc|linear_rail|probe_contact] [--arc_deg=<deg>]` : Compliant contact displacement.
+- `sense_unit --target=#id [--cam=wrist|global]` | `base_unit --to=#id [--standoff=0.65]` (mobile base).
+- `def_class <class_name> --base=<parent> [--grasp_site=rim|center|handle|cavity|free_slot] [--pre_jaw=0.05] [--keywords=k1,k2]`
+- `def_cli <verb_name> --body="grasp_vec $target.center ; wrist_unit --dyaw=90 ; release_vec"`
 
 RULES:
 - Inspect each entity's `[class=... span_fit=... pre_jaw=... sites=...]` factors in `WORLD_DOM`! When `span_fit=rim_required` (bowls/pots/wide vessels), target `.rim` (`grasp_vec #black_bowl.rim` or `grasp_rim #black_bowl`). When placing multiple objects into a container (`#basket`, `#plate`), target `.free_slot`!
@@ -149,7 +147,7 @@ Task instruction: "{task}"
 
 Compile EVERY relevant movable object, container/surface, AND articulated mechanism (drawer handle, cabinet/microwave/fridge door handle, sliding door, button, toggle switch, stove knob, faucet, caddy compartment) into JSON for WorldShell's Self-Growing Multi-Factor 3D CLI!
 Rules:
-- Concise snake_case IDs matching task nouns (e.g. "alphabet_soup", "tomato_sauce", "basket", "black_bowl", "bottom_drawer_handle", "bottom_drawer_interior", "microwave_door_handle", "microwave_interior", "stove_knob", "stove_burner", "white_mug", "left_plate", "red_block", "sliding_door_handle", "light_switch", "led_button", "drawer_handle").
+- Concise snake_case IDs matching task nouns, ALWAYS preserving distinct color/position qualifiers when multiple similar items exist (e.g. "alphabet_soup", "tomato_sauce", "basket", "black_bowl", "bottom_drawer_handle", "bottom_drawer_interior", "top_drawer_handle", "microwave_door_handle", "microwave_interior", "stove_knob", "stove_burner", "moka_pot_1", "moka_pot_2", "white_mug", "yellow_white_mug", "left_plate", "right_plate", "red_block", "blue_block", "pink_block", "sliding_door_handle", "light_switch", "led_button", "drawer_handle").
 - "role": one of "object", "container", "handle", "button", "switch", "knob".
 - "cli_class": physical class from ["compact_solid", "rimmed_hollow", "handled_vessel", "elongated_item", "deep_receptacle", "flat_support", "enclosed_cavity", "prismatic_drawer", "revolute_door_z", "revolute_door_xy", "press_actuator", "rotary_actuator"] OR a newly coined snake_case class name defined in `"define_classes"` if the object/mechanism has special geometry!
 - Coordinates MUST be normalized in [0, 1000] (0=left/top, 1000=right/bottom), with tight `"bbox": [x1, y1, x2, y2]` and `"center": [x, y]`.
@@ -220,38 +218,44 @@ Return JSON ONLY:
 
 
 PHASE0_BASE_CLI_SYNTH_PROMPT = """You are the WorldShell Phase-0 Environment & Task CLI Architect.
-Before ANY physical manipulation begins, we probed the robot embodiment and 3D workspace (including non-contact `eye_in_hand` wrist RGB-D scans over key entities).
-Your job: synthesize the scene-and-task-grounded **Base CLI Specification** (physical class refinements + task-adapted composite CLI commands built from Tier-0 Fundamental Atomic Units) so execution starts with the right CLI primitives!
+Before ANY physical manipulation begins, we probed the robot embodiment, camera-to-world axes, and 3D workspace (including non-contact `eye_in_hand` wrist RGB-D hover scans over key task targets).
+Your job: calibrate entity physical classes (`entity_class_overrides`) and outline the grounded **Base CLI Plan** using WorldShell's closed-loop primitives and atomic units!
 
 TASK: "{task}"
 EMBODIMENT: {embodiment_spec}
+WORLD_AXES_HINT: {axes_hint}
 PROBED_ENTITIES_3D_FACTORS:
 {probed_entities_block}
 
-TIER-0 FUNDAMENTAL CLI ATOMIC UNITS (use `;` to chain inside `"define_cli_verbs"` bodies, with `$target` / `$dest` / `$handle` placeholders — NEVER hardcode raw `--pos=(x,y,z)` numbers!):
-- `jaw_unit [--state=open|close] [--width=<0.00..0.08>] [--force=gentle|firm|max]`
-- `pose_unit [--anchor=$target[.center|.rim|.handle|.cavity|.free_slot|.side]] [--rel=(dx,dy,dz)] [--offset=(ox,oy,oz)] [--approach=top|front|side] [--yaw=<auto|radial|minor_axis|deg>] [--speed=<m/s>]`
-- `wrist_unit [--dyaw=<deg>] [--dpitch=<deg>] [--droll=<deg>]`
-- `compliance_unit --dir=(dx,dy,dz) --dist=<m> [--mode=hinge_arc|linear_rail|probe_contact] [--arc_deg=<deg>]`
-- `sense_unit --target=$target [--cam=wrist|global]`
-- `base_unit --to=$target [--standoff=0.65]` (only when `mobile_base=true` and `reach_xy_m > 0.78`)
+AVAILABLE_BASE_PRIMITIVES & ATOMIC_UNITS (chainable with `;`, `$target` / `$dest` placeholders — NEVER hardcode `--pos=`):
+- Closed-loop wrist-aligned primitives (PREFERRED for contact!):
+  * `grasp_vec #<id>[.center|.rim|.handle|.side] [--approach=top|front] [--width=<m>]`
+  * `carry_vec --to=#<dest>[.free_slot|.cavity|.center] [--approach=top|front] [--clear_z=0.14]`
+  * `pull_vec #<handle> --dir=(dx,dy,dz) --dist=<m> [--approach=front|top]`
+  * `push_vec #<id> --dir=(dx,dy,dz) --dist=<m> [--approach=top|front]`
+  * `turn_vec #<knob> --deg=<deg>` | `release_vec` | `base_unit --to=#<id>`
+- Fine Tier-0 atomic units (combine with closed-loop primitives for multi-factor skills, e.g. in-place rotation or pre-shaped rim pinch!):
+  * `jaw_unit [--state=open|close] [--width=<0.00..0.08>] [--force=gentle|firm|max]`
+  * `pose_unit [--anchor=$target[.center|.rim|.handle|.cavity|.free_slot]] [--rel=(dx,dy,dz)] [--approach=top|front] [--yaw=auto|radial|minor_axis]`
+  * `wrist_unit [--dyaw=<deg>] [--dpitch=<deg>] [--droll=<deg>]`
+  * `compliance_unit --dir=(dx,dy,dz) --dist=<m> [--mode=hinge_arc|linear_rail|probe_contact]`
+  * `sense_unit --target=$target [--cam=wrist|global]`
 
 EXISTING_CLASSES: {class_names}
 EXISTING_COMPOSITE_VERBS: {verb_names}
 
-Design guidelines:
-1. If any task object is wide (`min_xy_m > 0.072`) or hollow (`cavity_drop_m >= 0.018`, bowl/mug/pot/pan), ensure its class uses `"grasp_site": "rim"`, `"pre_jaw_m": 0.052`, `"yaw_mode": "radial"`.
-2. If placing items into a container (`basket`, `plate`, `tray`, `caddy`), ensure it uses `deep_receptacle` or `flat_support` (`.free_slot`). If inserting into an open drawer/microwave/cabinet/oven interior, use `enclosed_cavity` (`.cavity`, `--approach=front`).
-3. Synthesize 1 to 3 concise, reusable task-adapted composite CLI verbs in `"define_cli_verbs"` ONLY when helpful for this task & geometry, and outline a concise 2-5 command `"base_cli_plan"`!
+Design rules:
+1. Wide (`min_xy_m > 0.072`) or hollow (`cavity_drop_m >= 0.018`, bowl/mug/pot/pan) objects -> class `rimmed_hollow` or `handled_vessel` (`.rim` pinch). Sealed cans/boxes/blocks (`min_xy_m <= 0.068`, `cavity_drop_m < 0.014`) -> `compact_solid` (`.center`).
+2. Containers (`basket`, `plate`, `tray`, `caddy`) -> `deep_receptacle` or `flat_support` (`.free_slot`). Enclosed interiors under a roof (`drawer_interior`, `microwave_interior`, `cabinet_interior`, `oven_interior`) -> `enclosed_cavity` (`.cavity`, `--approach=front`).
+3. ARTICULATED ORDERING INVARIANT: Whenever a task places an item INSIDE a drawer, cabinet, microwave, or oven, Step 1 of `"base_cli_plan"` MUST open the handle (`pull_vec #<handle> ...`) BEFORE grasping the object (`grasp_vec`), then `carry_vec --to=#<interior>.cavity --approach=front`, then `push_vec` to close if requested!
+4. Do NOT reinvent single-step `push_vec` or `pull_vec` with raw open-loop `pose_unit --rel=(...)` offsets! Only add `"define_cli_verbs"` when composing a genuine multi-unit skill (e.g. `rotate_block_ccw`: `"grasp_vec $target.center ; wrist_unit --dyaw=90 ; pose_unit --rel=(0,0,-0.09) ; jaw_unit --state=open ; pose_unit --rel=(0,0,0.10)"`). Use `WORLD_AXES_HINT` to map "left/right/back/front" into exact `(dx,dy,dz)` vectors in `"base_cli_plan"`!
 
 Return JSON ONLY:
 {{
   "entity_class_overrides": {{"entity_id": "class_name"}},
   "define_classes": {{}},
-  "define_cli_verbs": {{
-    "verb_name": {{"params": ["target"], "body": "jaw_unit --width=0.052 ; pose_unit --anchor=$target.rim --rel=(0,0,0.11) --yaw=radial ; ...", "description": "short purpose"}}
-  }},
-  "base_cli_plan": "step1 -> step2 -> done"
+  "define_cli_verbs": {{}},
+  "base_cli_plan": "concise 1-4 step CLI blueprint using exact #entity[.site] and WORLD_AXES_HINT directions"
 }}"""
 
 
@@ -261,6 +265,8 @@ def _parse_flags_universal(tokens: List[str]) -> Tuple[List[str], Dict[str, str]
     i = 0
     while i < len(tokens):
         t = tokens[i]
+        if t.startswith("[--") and t.endswith("]"):
+            t = t[1:-1]
         if t.startswith("--"):
             if "=" in t:
                 k, v = t[2:].split("=", 1)
@@ -522,6 +528,9 @@ class WorldShellV4UniversalAgent:
                 physical_factors=pf,
             )
             prev_ent = entities.get(eid) or {}
+            prev_pos = prev_ent.get("pos")
+            moved_far = (prev_pos is not None) and (float(np.linalg.norm(pos3 - np.asarray(prev_pos, dtype=np.float64))) > 0.024)
+            keep_probe = bool(prev_ent.get("probed", False)) and (not moved_far)
             entities[eid] = {
                 "id": eid,
                 "role": role_str,
@@ -540,9 +549,10 @@ class WorldShellV4UniversalAgent:
                 "ray_xy": ray_xy.tolist(),
                 "px": [cx, cy],
                 "bbox": scaled_bbox,
-                "probed": bool(prev_ent.get("probed", False)),
-                "probed_rim_pos": prev_ent.get("probed_rim_pos"),
-                "probed_rim_radial_xy": prev_ent.get("probed_rim_radial_xy"),
+                "probed": keep_probe,
+                "probed_rim_pos": prev_ent.get("probed_rim_pos") if keep_probe else None,
+                "probed_rim_radial_xy": prev_ent.get("probed_rim_radial_xy") if keep_probe else None,
+                "held_dz_base": prev_ent.get("held_dz_base"),
             }
             updated += 1
         if isinstance(parsed, dict):
@@ -859,7 +869,7 @@ class WorldShellV4UniversalAgent:
             "final_R": R_work,
             "track_err": last_err,
             "arc_adaptations": arc_adaptations,
-            "blocked": bool(total_disp < max(0.030, 0.26 * float(dist))),
+            "blocked": bool(total_disp < min(0.030, 0.32 * float(dist))),
         }
 
     def _phase0_probe_and_synthesize_base_cli(
@@ -869,6 +879,7 @@ class WorldShellV4UniversalAgent:
         entities: Dict[str, Dict[str, Any]],
         cli_rt: DynamicCLIRuntime,
         ontology: CLIOntologyEngine,
+        axes_hint: str = "",
     ) -> Dict[str, Any]:
         """Phase 0: Non-Destructive Environment & Task Probing -> Synthesize Base CLI BEFORE Manipulation!
 
@@ -910,9 +921,6 @@ class WorldShellV4UniversalAgent:
                     or float(pf.get("cavity_drop_m", 0.0)) >= 0.014
                     or float(pf.get("min_xy_m", 0.0)) >= 0.068
                 )
-                # Under tight step budgets (e.g. 360-step chain subtasks), skip hover-probing compact direct-fit blocks
-                if tight_budget and not is_wide_or_hollow:
-                    continue
                 eid_toks = set(eid.split("_"))
                 sc = 0.0
                 if eid_toks & task_toks:
@@ -923,7 +931,8 @@ class WorldShellV4UniversalAgent:
                     sc += 2.5
                 elif ent.get("role") == "object":
                     sc += 1.2
-                if sc >= 3.0:
+                # Always probe at least the #1 primary task target (`max_probes=1` on tight budgets, `2` otherwise)!
+                if sc >= 3.5:
                     scored.append((sc, eid))
             scored.sort(key=lambda x: -x[0])
             max_probes = 1 if tight_budget else 2
@@ -962,6 +971,7 @@ class WorldShellV4UniversalAgent:
         synth_prompt = PHASE0_BASE_CLI_SYNTH_PROMPT.format(
             task=task_instruction,
             embodiment_spec=embodiment_spec,
+            axes_hint=axes_hint or "up=+Z",
             probed_entities_block=probed_block,
             class_names=list(ontology.classes.keys())[:18],
             verb_names=list(ontology.composite_verbs.keys())[:12],
@@ -1049,9 +1059,12 @@ class WorldShellV4UniversalAgent:
         ontology: CLIOntologyEngine,
         cli_rt: DynamicCLIRuntime,
         max_depth: int = 2,
-    ) -> List[str]:
-        """Split `;`-chained CLI commands and recursively expand composite Base/Grown CLI verbs into atomic units."""
+    ) -> Tuple[List[str], List[str]]:
+        """Split `;`-chained CLI commands and recursively expand composite Base/Grown CLI verbs into atomic units.
+        Returns (expanded_segments, invoked_composite_verb_names).
+        """
         raw_segs = split_cli_pipeline(cmd_line)
+        invoked_composites: List[str] = []
         for _ in range(max_depth):
             next_segs: List[str] = []
             changed = False
@@ -1067,6 +1080,8 @@ class WorldShellV4UniversalAgent:
                 spos, sflags = _parse_flags_universal(stoks[1:]) if len(stoks) > 1 else ([], {})
                 expanded = ontology.expand_composite_call(sv, spos, sflags)
                 if expanded:
+                    if sv not in invoked_composites:
+                        invoked_composites.append(sv)
                     next_segs.extend(expanded)
                     changed = True
                 else:
@@ -1074,7 +1089,7 @@ class WorldShellV4UniversalAgent:
             raw_segs = next_segs
             if not changed:
                 break
-        return raw_segs
+        return raw_segs, invoked_composites
 
     def run_episode(
         self,
@@ -1149,7 +1164,7 @@ class WorldShellV4UniversalAgent:
 
         # --- Phase 0 (Part 2 & 3): Active Non-Contact Environment Probe -> Synthesize Base CLI First! ---
         phase0_info = self._phase0_probe_and_synthesize_base_cli(
-            hal, task_instruction, entities, cli_rt, ontology
+            hal, task_instruction, entities, cli_rt, ontology, axes_hint=axes_hint
         )
         wrist_align_3d_hits += len(phase0_info["probed_ids"])
         transcript.append(
@@ -1233,7 +1248,7 @@ class WorldShellV4UniversalAgent:
             # --- Execute Physical CLI Pipeline (Atomic Units + Composite Base CLI + Class-Aware Vector Verbs) ---
             total_turns += 1
             pure_text_turns += 1
-            pipeline_segs = self._expand_cli_pipeline(clean_cmd, ontology, cli_rt)
+            pipeline_segs, invoked_composites = self._expand_cli_pipeline(clean_cmd, ontology, cli_rt)
             trap_flag = False
             blocked_flag = False
             verified_transition = False
@@ -1613,6 +1628,12 @@ class WorldShellV4UniversalAgent:
                             verified_transition = True
                             if ent["role"] == "object":
                                 cli_rt.clear_entity_anchor(eid)
+                                # Record TCP height above object's bottom base so carry_vec never slams tall pots/cans into stove/table!
+                                ent["held_dz_base"] = float(np.clip(grasp_p[2] - float(ent.get("z_bot", grasp_p[2] - 0.025)), 0.015, 0.165))
+                                # Expire pre-grasp static rim probe because the object is now moving!
+                                ent["probed"] = False
+                                ent["probed_rim_pos"] = None
+                                ent["probed_rim_radial_xy"] = None
                             seg_fb = (
                                 f"OK grasped #{eid}.{sub_info['site']} [class={ent['cli_class']}] "
                                 f"span={gr['span_m']:.3f}m err={r2['track_err']*1000:.0f}mm (wrist={w3d+wvis})"
@@ -1644,19 +1665,26 @@ class WorldShellV4UniversalAgent:
                             approach = "front"
                         cz = _safe_float(flags.get("clear_z"), float(dspec.get("clear_z_m", 0.14))) + clear_z_add
                         do_rel = flags.get("release", "true").lower() != "false"
-                        R_des = _orientation_for_approach(approach, tgt, fr.ee_pos, hal.default_top_rot, yaw_rad=0.0)
-
+                        held_dz = 0.022
+                        if holding_id and holding_id in entities and entities[holding_id].get("held_dz_base") is not None:
+                            held_dz = float(entities[holding_id]["held_dz_base"])
                         if approach == "top":
-                            cur_up = fr.ee_pos + np.array([0.0, 0.0, max(0.06, cz * 0.6)])
-                            pre = np.array([tgt[0], tgt[1], max(tgt[2], dest["z_top"]) + cz])
-                            drop_p = np.array([tgt[0], tgt[1], max(tgt[2] + 0.03, dest["z_top"] + 0.025)])
+                            # Preserve current downward wrist yaw during aerial carry so held bowls/pots never twist 90 deg in mid-air!
+                            R_des = fr.ee_rot.copy() if float(fr.ee_rot[2, 2]) < -0.75 else _orientation_for_approach("top", tgt, fr.ee_pos, hal.default_top_rot, yaw_rad=0.0)
+                            surf_z = max(float(tgt[2]), float(dest["z_top"]))
+                            drop_z = surf_z + held_dz + 0.018
+                            pre_z = max(surf_z + cz, drop_z + 0.08)
+                            cur_up = np.array([fr.ee_pos[0], fr.ee_pos[1], max(fr.ee_pos[2] + 0.06, pre_z - 0.04)])
+                            pre = np.array([tgt[0], tgt[1], pre_z])
+                            drop_p = np.array([tgt[0], tgt[1], drop_z])
                             hal.step_cartesian(cur_up, R_des, gripper_close=True, vel_limit=vel_cmd)
                             r1 = hal.step_cartesian(pre, R_des, gripper_close=True, vel_limit=vel_cmd)
                             r2 = hal.step_cartesian(drop_p, R_des, gripper_close=True, vel_limit=vel_cmd * 0.8)
                         else:
+                            R_des = _orientation_for_approach(approach, tgt, fr.ee_pos, hal.default_top_rot, yaw_rad=0.0)
                             fwd = R_des[:, 2]
                             pre = tgt - fwd * 0.15
-                            drop_p = tgt + np.array([0.0, 0.0, 0.015])
+                            drop_p = tgt + np.array([0.0, 0.0, max(0.015, 0.45 * held_dz)])
                             r1 = hal.step_cartesian(pre, R_des, gripper_close=True, vel_limit=vel_cmd)
                             r2 = hal.step_cartesian(drop_p, R_des, gripper_close=True, vel_limit=vel_cmd * 0.75)
 
@@ -1871,7 +1899,7 @@ class WorldShellV4UniversalAgent:
 
             fb = " ; ".join(fb_parts) if fb_parts else "NOOP"
             if verified_transition and not trap_flag:
-                ontology_promoted += ontology.promote_verified_growth()
+                ontology_promoted += ontology.promote_verified_growth(executed_verbs=invoked_composites)
 
             if trap_flag:
                 consec_traps += 1
