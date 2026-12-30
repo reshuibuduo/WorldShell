@@ -31,7 +31,7 @@ All evaluations run strictly without privileged simulator state (calibrated RGB-
 
 ![WorldShell v4 58-DoF Bimanual Assembly Storyboard](assets/worldshell_dexarena_storyboard.png)
 
-## Quickstart
+## One-Click Reproduction (`./reproduce.sh` & `worldshell` CLI)
 
 ### 1. Install `worldshell`
 
@@ -41,21 +41,31 @@ cd WorldShell
 pip install -e .
 ```
 
-### 2. Serve Local `Qwen4-35B-A3B-FP8` with Native Vision Encoder
+### 2. Reproduce Any Benchmark in One Command
 
-Routine CLI turns send zero images and hit prefix KV-cache at ~110 ms TTFT; sparse `Vis2CLI` frames reuse the same local vLLM weights (~0.9 s/frame, zero external API cost).
+`./reproduce.sh` (or `make reproduce-<suite>`) automatically bootstraps the isolated Python 3.10 environment, starts local `vLLM` serving `Qwen/Qwen4-35B-A3B-FP8` with native vision encoder (`\$0.00` external API cost), runs the non-privileged 1-point camera geometry check (`<2 cm`), executes the frozen evaluation, and prints the Wilson 95% CI scorecard:
 
 ```bash
-bash scripts/serve_vllm_qwen4.sh
+# Single benchmark (auto-setup + auto-serve local Qwen4 + geometry check + eval + scorecard)
+./reproduce.sh simpler54      # LADDER SimplerEnv-Long (all 54 tasks, 1,296 eps)
+./reproduce.sh libero-long    # LIBERO-Long libero_10 (10 tasks x 20 init states = 200 eps)
+./reproduce.sh calvin         # CALVIN LH-MTLC (100 official 5-subtask chains)
+./reproduce.sh robocasa365    # RoboCasa365 target50 (30 kitchen tasks = 300 eps)
+./reproduce.sh dexarena       # DexArena 58-DoF NutBoltLong-Sharpa-v1 (50 eps)
+
+# Or run the entire multi-benchmark suite end-to-end
+./reproduce.sh all
 ```
 
-### 3. Run Evaluators
+### 3. Modular `worldshell` CLI Interface
 
-- **LADDER `SimplerEnv-Long` (54 tasks, 1,296 eps)**: `bash scripts/run_ladder_simpler54.sh`
-- **LIBERO-Long (`libero_10`, 10 tasks × 20 init states)**: `python scripts/run_ws_v4_libero.py --n_eps 20 --workers 4`
-- **CALVIN (`LH-MTLC` 5-subtask sequential chains)**: `python scripts/run_ws_v4_calvin.py --num_chains 100 --workers 4`
-- **RoboCasa365 (`target50` atomic + composite kitchen tasks)**: `python scripts/run_ws_v4_robocasa.py --n_eps 10 --workers 4`
-- **58-DoF DexArena (`NutBoltLong-Sharpa-v1`)**: see `worldshell/agents/worldshell_v4_dex_agent.py`
+```bash
+worldshell setup --suite all                    # Install isolated uv envs (LIBERO / CALVIN / RoboCasa / LADDER)
+worldshell serve --daemon --wait-ready          # Boot local vLLM Qwen4-35B-A3B-FP8 (:8001, native vision + MTP)
+worldshell doctor --suite all                   # Verify GPU, vLLM health, and <2cm 3D camera deprojection checks
+worldshell eval --suite libero-long --auto-serve --workers 4
+worldshell summarize --results results/         # Print reproduction scorecard with Wilson 95% CI & cost
+```
 
 ## Repository Map & Documentation
 

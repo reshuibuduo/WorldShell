@@ -18,5 +18,8 @@ dependencies = [
     "PyYAML>=6.0",
 ]
 
+[project.scripts]
+worldshell = "worldshell.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["worldshell*"]
