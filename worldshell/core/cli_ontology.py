@@ -573,8 +573,19 @@ class CLIOntologyEngine:
         max_xy = float(pf.get("max_xy_m", max(extent[0], extent[1])))
         cav_drop = float(pf.get("cavity_drop_m", 0.0))
         chosen = ""
+        hollow_kws = ("bowl", "mug", "cup", "pot", "pan", "colander", "skillet", "pitcher", "kettle", "teapot")
         if ec and ec in self.classes:
-            chosen = ec
+            # Geometric cross-check: a narrow sealed can/box (min_xy <= 0.068m and cavity_drop < 0.014m) is solid, not hollow!
+            if (
+                ec in ("rimmed_hollow", "handled_vessel")
+                and (role or "object").lower() == "object"
+                and min_xy <= 0.068
+                and cav_drop < 0.014
+                and not any(hk in eid.lower() for hk in hollow_kws)
+            ):
+                chosen = "compact_solid"
+            else:
+                chosen = ec
         else:
             # Match grown classes first so runtime specializations take precedence over generic seeds!
             ordered_names = [k for k in self.classes if k not in SEED_CLI_CLASSES] + list(SEED_CLI_CLASSES.keys())

@@ -204,14 +204,22 @@ def cmd_eval(args: argparse.Namespace) -> int:
             "--name", "worldshell_v4_lite",
             "--out", str(out_dir / "ladder_lite_out"),
         ]
-    elif suite == "libero-long":
+    elif suite in ("libero-long", "libero-spatial", "libero-object", "libero-goal"):
+        suite_map = {
+            "libero-long": ("libero_10", "libero10"),
+            "libero-spatial": ("libero_spatial", "libero_spatial"),
+            "libero-object": ("libero_object", "libero_object"),
+            "libero-goal": ("libero_goal", "libero_goal"),
+        }
+        lib_key, out_tag = suite_map[suite]
         py = _find_suite_python("libero-long", ws)
         cmd = [
             py, str(REPO_ROOT / "scripts/run_ws_v4_libero.py"),
+            "--suite", lib_key,
             "--n_eps", str(args.episodes or 20),
             "--workers", str(args.workers),
-            "--out_jsonl", str(out_dir / "worldshell_v4_libero10.jsonl"),
-            "--video_dir", str(out_dir / "worldshell_v4_libero10_videos"),
+            "--out_jsonl", str(out_dir / f"worldshell_v5_{out_tag}.jsonl"),
+            "--video_dir", str(out_dir / f"worldshell_v5_{out_tag}_videos"),
             "--vllm_url", vllm_url,
         ]
     elif suite == "calvin":
@@ -329,8 +337,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--workspace", default=str(REPO_ROOT / "third_party"))
     p_doc.set_defaults(func=cmd_doctor)
 
-    p_ev = sub.add_parser("eval", help="Run frozen WorldShell v4 evaluation on a benchmark suite")
-    p_ev.add_argument("--suite", required=True, choices=["simpler54", "ladder-lite", "libero-long", "calvin", "robocasa365", "dexarena", "continuum"])
+    p_ev = sub.add_parser("eval", help="Run frozen WorldShell v5 evaluation on a benchmark suite")
+    p_ev.add_argument(
+        "--suite",
+        required=True,
+        choices=[
+            "simpler54",
+            "ladder-lite",
+            "libero-long",
+            "libero-spatial",
+            "libero-object",
+            "libero-goal",
+            "calvin",
+            "robocasa365",
+            "dexarena",
+            "continuum",
+        ],
+    )
     p_ev.add_argument("--workers", type=int, default=4)
     p_ev.add_argument("--episodes", type=int, default=0, help="Override episodes/chains per task (0 = official default)")
     p_ev.add_argument("--out", default=str(REPO_ROOT / "results"))

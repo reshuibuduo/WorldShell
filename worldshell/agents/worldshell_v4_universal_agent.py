@@ -889,25 +889,36 @@ class WorldShellV4UniversalAgent:
             f"ee_start=({fr0.ee_pos[0]:+.3f},{fr0.ee_pos[1]:+.3f},{fr0.ee_pos[2]:+.3f})"
         )
 
-        # --- Step 0B: Active Non-Contact Sensor Hover Probe ---
+        # --- Step 0B: Budget- & Geometry-Aware Active Non-Contact Sensor Hover Probe ---
         probed_ids: List[str] = []
+        rem_steps = max(0, int(getattr(hal, "max_steps", 400)) - hal.get_steps_used())
+        tight_budget = rem_steps <= 370
         if has_wrist and entities:
             task_toks = set(re.findall(r"[a-z0-9]+", task_instruction.lower()))
             scored: List[Tuple[float, str]] = []
             for eid, ent in entities.items():
+                if ent.get("probed"):
+                    continue
                 pf = ent.get("physical_factors") or {}
                 reach_xy = float(pf.get("reach_xy_m", np.linalg.norm(ent["pos"][:2] - fr0.ee_pos[:2])))
                 if reach_xy > 0.72:
+                    continue
+                cspec = ent.get("class_spec") or {}
+                is_wide_or_hollow = (
+                    ent.get("cli_class") in ("rimmed_hollow", "handled_vessel")
+                    or cspec.get("span_fit") == "rim_required"
+                    or float(pf.get("cavity_drop_m", 0.0)) >= 0.014
+                    or float(pf.get("min_xy_m", 0.0)) >= 0.068
+                )
+                # Under tight step budgets (e.g. 360-step chain subtasks), skip hover-probing compact direct-fit blocks
+                if tight_budget and not is_wide_or_hollow:
                     continue
                 eid_toks = set(eid.split("_"))
                 sc = 0.0
                 if eid_toks & task_toks:
                     sc += 4.0
-                cspec = ent.get("class_spec") or {}
-                if ent.get("cli_class") in ("rimmed_hollow", "handled_vessel") or cspec.get("span_fit") == "rim_required":
+                if is_wide_or_hollow:
                     sc += 3.5
-                if float(pf.get("cavity_drop_m", 0.0)) >= 0.014 or float(pf.get("min_xy_m", 0.0)) >= 0.068:
-                    sc += 2.5
                 if ent.get("role") in ("handle", "knob", "button", "switch"):
                     sc += 2.5
                 elif ent.get("role") == "object":
@@ -915,7 +926,7 @@ class WorldShellV4UniversalAgent:
                 if sc >= 3.0:
                     scored.append((sc, eid))
             scored.sort(key=lambda x: -x[0])
-            max_probes = 1 if hal.suite_name == "calvin" else 2
+            max_probes = 1 if tight_budget else 2
             for _, eid in scored[:max_probes]:
                 if hal.is_done_budget():
                     break
@@ -1319,10 +1330,15 @@ class WorldShellV4UniversalAgent:
                                 holding_id = best_id or holding_id
                             seg_fb = f"OK jaw_unit closed holding={holding_id or 'contact'} span={gr['span_m']:.3f}m"
                         else:
-                            # If last_anchored_id was a handle/knob, allow closed handle hook; otherwise flag grasp miss
+                            # If last_anchored_id was a recessed handle/knob, auto-advance +2.2cm along tool forward axis and re-grip once!
                             if last_anchored_id and entities.get(last_anchored_id, {}).get("role") in ("handle", "knob"):
+                                fr_h = hal.get_frame()
+                                hal.actuate_gripper(close=False, steps=5)
+                                deeper_h = fr_h.ee_pos + fr_h.ee_rot[:, 2] * 0.022
+                                hal.step_cartesian(deeper_h, fr_h.ee_rot, gripper_close=False, max_substeps=18, vel_limit=0.16)
+                                gr2 = hal.actuate_gripper(close=True, steps=steps_c)
                                 holding_id = last_anchored_id
-                                seg_fb = f"OK jaw_unit hooked #{last_anchored_id}"
+                                seg_fb = f"OK jaw_unit engaged #{last_anchored_id} span={gr2['span_m']:.3f}m"
                             else:
                                 trap_flag = True
                                 seg_fb = f"[TRAP_GRASP_MISS] jaw_unit closed empty span={gr['span_m']:.3f}m"
@@ -1354,7 +1370,10 @@ class WorldShellV4UniversalAgent:
                             sub_p, sub_info = resolve_entity_sub_anchor(
                                 ent_a, asite, fr, cli_rt.get_anchor_offset(aid), default_top_rot=hal.default_top_rot
                             )
+                            # Enclosed cavities (drawer/microwave/oven/shelf under an upper ceiling) physically forbid vertical top descent!
                             ap_u = flags.get("approach", str(cs_a.get("approach") or "top")).lower()
+                            if ent_a.get("cli_class") == "enclosed_cavity" and ap_u == "top":
+                                ap_u = "front"
                             yaw_u = flags.get("yaw", str(cs_a.get("yaw_mode") or "auto")).lower()
                             if yaw_u == "radial" and sub_info.get("yaw_rad") is not None:
                                 y_rad = float(sub_info["yaw_rad"])
@@ -1620,6 +1639,9 @@ class WorldShellV4UniversalAgent:
                         tgt = sub_p + off
                         default_ap = "front" if dest.get("cli_class") == "enclosed_cavity" else "top"
                         approach = flags.get("approach", default_ap).lower()
+                        # Physical roof-overhang guardrail: enclosed cavities cannot be entered vertically from top!
+                        if dest.get("cli_class") == "enclosed_cavity" and approach == "top":
+                            approach = "front"
                         cz = _safe_float(flags.get("clear_z"), float(dspec.get("clear_z_m", 0.14))) + clear_z_add
                         do_rel = flags.get("release", "true").lower() != "false"
                         R_des = _orientation_for_approach(approach, tgt, fr.ee_pos, hal.default_top_rot, yaw_rad=0.0)

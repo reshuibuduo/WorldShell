@@ -1,0 +1,18 @@
+{
+  "name": "worldshell",
+  "displayName": "WorldShell",
+  "version": "0.5.2",
+  "description": "Compile physical robot manipulation workspaces into a Phase-0 probed, self-growing Vis2CLI Motion-Vector Shell for pure-text LLMs across LADDER, LIBERO, CALVIN, RoboCasa365, and DexArena.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Haoxin Yu (yellowbean)",
+    "url": "https://github.com/reshuibuduo/WorldShell"
+  },
+  "homepage": "https://github.com/reshuibuduo/WorldShell",
+  "repository": "https://github.com/reshuibuduo/WorldShell",
+  "suggestedPrompts": [
+    "Run WorldShell doctor and evaluate LIBERO-Long or CALVIN with local Qwen4",
+    "Inspect self-grown CLI classes and atomic-unit verbs in WORLDSHELL_ONTOLOGY_PATH",
+    "Compile a new robot HAL into WorldShell Phase-0 probed atomic CLI units"
+  ]
+}

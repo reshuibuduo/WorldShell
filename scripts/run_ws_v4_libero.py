@@ -26,8 +26,8 @@ import worldshell  # noqa: E402,F401
 
 
 
-def _eval_one_task(args_tuple: Tuple[int, int, str, str, str]) -> List[Dict[str, Any]]:
-    task_id, n_eps, out_jsonl, video_dir, vllm_url = args_tuple
+def _eval_one_task(args_tuple: Tuple[str, int, int, str, str, str]) -> List[Dict[str, Any]]:
+    suite_key, task_id, n_eps, out_jsonl, video_dir, vllm_url = args_tuple
     os.environ.setdefault("MUJOCO_GL", "egl")
     os.environ.setdefault("MPLBACKEND", "Agg")
 
@@ -36,7 +36,7 @@ def _eval_one_task(args_tuple: Tuple[int, int, str, str, str]) -> List[Dict[str,
     from hal_robosuite import RobosuiteHAL
     from worldshell_v4_universal_agent import WorldShellV4UniversalAgent
 
-    suite = bm.get_benchmark_dict()["libero_10"]()
+    suite = bm.get_benchmark_dict()[suite_key]()
     task = suite.get_task(task_id)
     init_states = suite.get_task_init_states(task_id)
     bddl_path = os.path.join(bm.get_libero_path("bddl_files"), task.problem_folder, task.bddl_file)
@@ -67,9 +67,9 @@ def _eval_one_task(args_tuple: Tuple[int, int, str, str, str]) -> List[Dict[str,
             rec = ep < 2
             hal = RobosuiteHAL(
                 env,
-                suite_name="libero_10",
+                suite_name=suite_key,
                 camera_name="agentview",
-                max_steps=750,
+                max_steps=520 if suite_key != "libero_10" else 750,
                 flip_vertical=True,
                 record_frames=rec,
                 record_stride=5,
@@ -91,11 +91,11 @@ def _eval_one_task(args_tuple: Tuple[int, int, str, str, str]) -> List[Dict[str,
                 }
             )
             if rec and hal.recorded_rgb:
-                vpath = os.path.join(video_dir, f"libero10_t{task_id:02d}_ep{ep:02d}_{'ok' if succ else 'fail'}.mp4")
+                vpath = os.path.join(video_dir, f"{suite_key}_t{task_id:02d}_ep{ep:02d}_{'ok' if succ else 'fail'}.mp4")
                 imageio.mimsave(vpath, hal.recorded_rgb, fps=15)
         except Exception as exc:
             telem = {
-                "suite": "libero_10",
+                "suite": suite_key,
                 "task_id": task_id,
                 "task_name": task.name,
                 "task": task.language,
@@ -108,7 +108,7 @@ def _eval_one_task(args_tuple: Tuple[int, int, str, str, str]) -> List[Dict[str,
             f.write(json.dumps(telem) + "\n")
         results.append(telem)
         print(
-            f"[LIBERO-10] T{task_id:02d} ep{ep:02d}/{n_eps} succ={telem['success']} "
+            f"[{suite_key.upper()}] T{task_id:02d} ep{ep:02d}/{n_eps} succ={telem['success']} "
             f"steps={telem.get('control_steps', 0)} q4={telem.get('local_qwen4_vision_calls', 0)} "
             f"patches={telem.get('cli_patches_applied', 0)} err={telem.get('error', '')[:40]}",
             flush=True,
@@ -119,6 +119,7 @@ def _eval_one_task(args_tuple: Tuple[int, int, str, str, str]) -> List[Dict[str,
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--suite", type=str, default="libero_10", choices=["libero_10", "libero_spatial", "libero_object", "libero_goal"])
     ap.add_argument("--n_eps", type=int, default=20)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out_jsonl", type=str, default="results/worldshell_v4_libero10.jsonl")
@@ -126,12 +127,12 @@ def main() -> None:
     ap.add_argument("--vllm_url", type=str, default="http://127.0.0.1:8001/v1")
     args = ap.parse_args()
 
-    os.makedirs(os.path.dirname(args.out_jsonl), exist_ok=True)
+    os.makedirs(os.path.dirname(args.out_jsonl) or ".", exist_ok=True)
     if os.path.exists(args.out_jsonl):
         os.remove(args.out_jsonl)
 
     t0 = time.time()
-    jobs = [(tid, args.n_eps, args.out_jsonl, args.video_dir, args.vllm_url) for tid in range(10)]
+    jobs = [(args.suite, tid, args.n_eps, args.out_jsonl, args.video_dir, args.vllm_url) for tid in range(10)]
     all_rows = []
     ctx = __import__("multiprocessing").get_context("spawn")
     with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers, mp_context=ctx) as ex:
@@ -140,7 +141,7 @@ def main() -> None:
 
     succ_n = sum(1 for r in all_rows if r.get("success"))
     print(
-        f"LIBERO10_DONE total={len(all_rows)} success={succ_n}/{len(all_rows)} "
+        f"{args.suite.upper()}_DONE total={len(all_rows)} success={succ_n}/{len(all_rows)} "
         f"({100.0*succ_n/max(1,len(all_rows)):.2f}%) wall_m={(time.time()-t0)/60:.1f} WS_LIBERO_RC=0",
         flush=True,
     )
