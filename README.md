@@ -34,6 +34,8 @@ All evaluations run strictly without privileged simulator state (calibrated RGB-
 | **LADDER-Lite** (10 tasks, 112 eps) | `WorldShell v3.1` (`SimplerEnv 56.2%`, `RobotArena 34.4%`, `RoboLab 25.0%`) | `38.5 ± 8.8%` | `\$4.18` (78.7× cheaper than `GW-PSI OS`) |
 | **LADDER SimplerEnv-Long** (54 tasks, 1,296 eps) | `WorldShell v4` (100% local `Qwen4-35B-A3B-FP8`, `95.4%` pure-text, 52/54 unseen) | **`38.3 ± 2.7%`** (`#3` overall, `#1` local; `83.7%` recovery) | **`\$0.00`** (vs `GPT-Policy \$5,004`) |
 | **DexArena NutBoltLong** (58-DoF dual Sharpa hands, 50 eps) | `WorldShell v3.1 / v4` (official 6 RL/VLA baselines all `0/50`) | `16.0%` native (`8/50`) / `4.0%` dual-verified (`2/50`) | `\$0.55` (`v4`, `-69%` vs `v3.1`) |
+| **CALVIN LH-MTLC** (100 official 5-subtask chains, zero-shot) | `WorldShell v4.1 / v5.6` (`99.0–99.4%` pure-text, verified self-grown ontology) | **`Avg. Len. 0.430`** (`v4.1`) / **`0.400`** (`v5.6`, `1/5: 29.0%`, beats supervised `MCIL 0.31`) | **`\$0.00`** |
+| **Continuum Mechanics Lab** (Liquid 50%/75%/90% + Deformable Cloth) | `WorldShell` adaptive jerk/tilt/tension vector CLI | **`100%` spill-free** (`0.0%` spill across 50/75/90% fill; cloth crease `< 2 mm`) | **`\$0.00`** |
 
 *Live evaluation logs & videos (results-only):* [2009YU/WorldShell-v4-SimplerEnv54](https://huggingface.co/datasets/2009YU/WorldShell-v4-SimplerEnv54) · [LADDER PR #44 (Full SimplerEnv-Long)](https://github.com/insait-institute/ladder/pull/44) · [2009YU/WorldShell-LADDER-Lite](https://huggingface.co/datasets/2009YU/WorldShell-LADDER-Lite) · [LADDER PR #43 (LADDER-Lite)](https://github.com/insait-institute/ladder/pull/43).
 
@@ -55,11 +57,12 @@ pip install -e .
 
 ```bash
 # Single benchmark (auto-setup + auto-serve local Qwen4 + geometry check + eval + scorecard)
-./reproduce.sh simpler54      # LADDER SimplerEnv-Long (all 54 tasks, 1,296 eps)
-./reproduce.sh libero-long    # LIBERO-Long libero_10 (10 tasks x 20 init states = 200 eps)
-./reproduce.sh calvin         # CALVIN LH-MTLC (100 official 5-subtask chains)
-./reproduce.sh robocasa365    # RoboCasa365 target50 (30 kitchen tasks = 300 eps)
-./reproduce.sh dexarena       # DexArena 58-DoF NutBoltLong-Sharpa-v1 (50 eps)
+./reproduce.sh simpler54       # LADDER SimplerEnv-Long (all 54 tasks, 1,296 eps)
+./reproduce.sh libero-long     # LIBERO-Long libero_10 (10 tasks x 20 init states = 200 eps)
+./reproduce.sh libero-all      # Full 40-task LIBERO suite (Spatial + Object + Goal + Long = 800 eps)
+./reproduce.sh calvin          # CALVIN LH-MTLC (100 official 5-subtask chains)
+./reproduce.sh robocasa365     # RoboCasa365 target50 (30 kitchen tasks = 300 eps)
+./reproduce.sh dexarena        # DexArena 58-DoF NutBoltLong-Sharpa-v1 (50 eps)
 
 # Or run the entire multi-benchmark suite end-to-end
 ./reproduce.sh all

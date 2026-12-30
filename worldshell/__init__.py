@@ -8,4 +8,4 @@ for _sub in ("core", "hal", "agents"):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-__version__ = "0.5.5"
+__version__ = "0.5.7"
