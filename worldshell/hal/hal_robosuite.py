@@ -75,6 +75,18 @@ class RobosuiteHAL(BaseManipulatorHAL):
         self._cam_depth_key = f"{camera_name}_depth"
         self._wrist_rgb_key = f"{wrist_camera_name}_image"
 
+        # Detect whether OSC_POSE expects actions in robot 'base' frame (e.g. RoboCasa PandaOmron) or 'world' frame
+        self.arm_in_base_frame = False
+        try:
+            rob0 = self._base_env.robots[0]
+            if hasattr(rob0, "composite_controller") and rob0.composite_controller is not None:
+                pc = getattr(rob0.composite_controller, "part_controllers", {})
+                arm_c = pc.get("right") or pc.get("left")
+                if arm_c is not None and getattr(arm_c, "input_ref_frame", "world") == "base":
+                    self.arm_in_base_frame = True
+        except Exception:
+            pass
+
         # Default top-down orientation (recorded at reset!)
         self.default_top_rot = np.array([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]], dtype=np.float64)
 
@@ -304,13 +316,20 @@ class RobosuiteHAL(BaseManipulatorHAL):
                 wp_pos = target_pos
                 wp_rot = target_rot
 
-            dpos = kp_pos * (wp_pos - cur_pos)
+            dpos_w = kp_pos * (wp_pos - cur_pos)
             # Cap per-step normalized speed when vel_limit is reduced by Vis2CLI guardrails
             max_norm = float(np.clip(vel_limit / 0.25, 0.35, 1.0))
-            dn = float(np.linalg.norm(dpos))
+            dn = float(np.linalg.norm(dpos_w))
             if dn > max_norm:
-                dpos = dpos * (max_norm / dn)
-            drot = kp_rot * _rot_err_axis_angle(wp_rot, cur_rot)
+                dpos_w = dpos_w * (max_norm / dn)
+            drot_w = kp_rot * _rot_err_axis_angle(wp_rot, cur_rot)
+            if self.arm_in_base_frame and "robot0_base_quat" in self._last_obs:
+                R_base = _quat_xyzw_to_rot(self._last_obs["robot0_base_quat"])
+                dpos = R_base.T @ dpos_w
+                drot = R_base.T @ drot_w
+            else:
+                dpos = dpos_w
+                drot = drot_w
             act = self._build_action(dpos, drot, gripper_close)
             self._step_env(act)
             steps_taken += 1
@@ -432,6 +451,7 @@ def verify_robosuite_geometry(mode: str = "libero") -> None:
             camera_heights=512,
             camera_widths=512,
             camera_depths=True,
+            generative_textures=None,
             ignore_done=True,
             seed=0,
         )
