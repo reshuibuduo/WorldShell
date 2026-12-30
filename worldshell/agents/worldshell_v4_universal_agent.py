@@ -108,9 +108,9 @@ BASE_UNIVERSAL_VERBS = [
 UNIVERSAL_SYSTEM_PROMPT = """You are an embodied robot operator controlling a real-sensor manipulator strictly through `WorldShell v5` (Self-Growing Multi-Factor `Vis2CLI` + Composable Fundamental CLI Atomic Units).
 You operate in pure-text CLI mode (`0` runtime vision tokens). The TOOL automatically uses the `eye_in_hand` wrist RGB-D sensor at pre-contact standoff AND opens 1 sparse global visual frame whenever your confidence is low (`conf < 0.72`) OR physical telemetry flags an anomaly (`[TRAP_BLOCKED]`, `2-TRAP`, or pre-`done` audit), reverse-patching CLI classes, factors, sub-anchors, guardrails, and verbs!
 
-OUTPUT FORMAT (STRICT — emit EXACTLY ONE raw CLI command or `;`-chained pipeline followed by `| conf=0.xx`, NO prose, NO markdown, NO `{`, NO square brackets `[` around flags):
+OUTPUT FORMAT (STRICT — emit ONE closed-loop CLI command per turn followed by `| conf=0.xx`, NO prose, NO markdown, NO `{`, NO square brackets `[` around flags):
   grasp_vec #black_bowl.rim --approach=top --vel=0.20 | conf=0.90
-  grasp_vec #red_block.center --approach=top ; wrist_unit --dyaw=90 ; release_vec | conf=0.88
+  pull_vec #bottom_drawer_handle --dir=(-1,0,0) --dist=0.18 --approach=front | conf=0.88
 
 CONFIDENCE CALIBRATION RULE:
 - Emit high `conf=0.82..0.96` when 3D coordinates & CLI factors are fresh and the subgoal is clear.
@@ -137,8 +137,9 @@ TIER-0 FUNDAMENTAL CLI ATOMIC UNITS & SELF-GROWTH META-UNITS (use to compose mul
 - `def_cli <verb_name> --body="grasp_vec $target.center ; wrist_unit --dyaw=90 ; release_vec"`
 
 RULES:
-- Inspect each entity's `[class=... span_fit=... pre_jaw=... sites=...]` factors in `WORLD_DOM`! When `span_fit=rim_required` (bowls/pots/wide vessels), target `.rim` (`grasp_vec #black_bowl.rim` or `grasp_rim #black_bowl`). When placing multiple objects into a container (`#basket`, `#plate`), target `.free_slot`!
-- For "put X in drawer/microwave and close it": first `pull_vec` handle open if closed, then `grasp_vec` -> `carry_vec --to=#...interior.cavity --approach=front`, then `push_vec` door/drawer shut!
+- CLOSED-LOOP 1-STEP DISCIPLINE: Emit ONE primary physical action (`grasp_vec`, `carry_vec`, `pull_vec`, `push_vec`, `turn_vec`) per turn so you observe real sensor feedback (`holding`, `state=at_...`, `track_err`) before issuing the next step! (`carry_vec` already releases by default unless `--release=false`; do NOT append redundant `; release_vec`!)
+- Follow `PHASE0_BASE_CLI_BLUEPRINT` ordering! Inspect each entity's `[class=... span_fit=... pre_jaw=... sites=...]` factors in `WORLD_DOM`: when `span_fit=rim_required` (bowls/pots/wide vessels), target `.rim` (`grasp_vec #black_bowl.rim`). When placing items into a container (`#basket`, `#plate`), target `.free_slot`!
+- For "put X in drawer/microwave/cabinet and close it": ALWAYS `pull_vec` the door/drawer handle open FIRST before `grasp_vec`, then `carry_vec --to=#...interior.cavity --approach=front`, then `push_vec` the door/drawer shut!
 """
 
 
@@ -1252,9 +1253,11 @@ class WorldShellV4UniversalAgent:
             trap_flag = False
             blocked_flag = False
             verified_transition = False
+            macro_verbs_run = 0
+            TIER1_MACROS = {"grasp_vec", "carry_vec", "pull_vec", "push_vec", "turn_vec"}
             fb_parts: List[str] = []
 
-            for seg_cmd in pipeline_segs:
+            for seg_idx, seg_cmd in enumerate(pipeline_segs):
                 if hal.is_done_budget() or (early_stop_fn is not None and early_stop_fn()):
                     break
                 try:
@@ -1264,6 +1267,13 @@ class WorldShellV4UniversalAgent:
                 if not toks:
                     continue
                 verb = toks[0].lower()
+                # Closed-loop invariant: execute at most ONE Tier-1 macro per turn (allowing an immediate post-grasp wrist_unit rotation),
+                # returning live sensor feedback before any second macro runs!
+                if macro_verbs_run >= 1 and verb != "wrist_unit":
+                    fb_parts.append("(deferred next macro to closed-loop turn)")
+                    break
+                if verb in TIER1_MACROS:
+                    macro_verbs_run += 1
                 pos_args, flags = _parse_flags_universal(toks[1:]) if len(toks) > 1 else ([], {})
                 if verb in ("done", "exit", "quit"):
                     break

@@ -340,8 +340,6 @@ class PureTextVLLMClient:
 
         extra_body: Dict[str, Any] = {
             "chat_template_kwargs": {
-                "reasoning_effort": "off",
-                "preserve_thinking": False,
                 "enable_thinking": False,
             },
         }
@@ -358,7 +356,7 @@ class PureTextVLLMClient:
                 "model": self.model,
                 "messages": self.messages,
                 "temperature": 0.0,
-                "max_tokens": self.max_tokens,
+                "max_tokens": max(self.max_tokens, 256),
                 "stop": ["\n$ ", "\nSTDOUT:", "\nSTDERR:"],
                 "stream": True,
                 "stream_options": {"include_usage": True},
@@ -379,10 +377,15 @@ class PureTextVLLMClient:
                         ttft_ms = (time.perf_counter() - t0) * 1000.0
                     chunks.append(piece)
                     joined = "".join(chunks)
-                    # Stop as soon as a clean non-empty command line ends with newline (after any closed <think> block)
+                    # Never early-break inside an unclosed <think> block or right after opening ``` fence!
+                    if "<think>" in joined and "</think>" not in joined:
+                        continue
                     cleaned_so_far = strip_think_tags(joined).lstrip("\n")
-                    if "\n" in cleaned_so_far and cleaned_so_far.split("\n", 1)[0].strip():
-                        break
+                    lines_so_far = [ln.strip() for ln in cleaned_so_far.split("\n")]
+                    if len(lines_so_far) >= 2:
+                        first_non_fence = next((ln for ln in lines_so_far[:-1] if ln and not ln.startswith("```")), "")
+                        if first_non_fence:
+                            break
 
         if self._extra_body_supported is False:
             _run_stream(False)
