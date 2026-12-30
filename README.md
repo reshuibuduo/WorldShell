@@ -1,4 +1,10 @@
-# WorldShell
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/worldshell_logo_dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/worldshell_logo_light.svg">
+    <img src="assets/worldshell_logo_light.svg" alt="WorldShell" width="480">
+  </picture>
+</h1>
 
 **Compiling Physical Manipulation into a Bidirectional `Vis2CLI` Motion-Vector Shell for Pure-Text LLMs**
 
