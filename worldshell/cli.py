@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""worldshell.cli - Unified one-click reproduction & evaluation CLI for WorldShell v4.
+"""worldshell.cli - Unified one-click reproduction, evaluation & Heuristic Learning (HL) CLI for WorldShell.
 
 Subcommands:
   worldshell setup      Bootstrap isolated Python 3.10 uv environments & lightweight eval assets.
   worldshell serve      Serve local vLLM Qwen4-35B-A3B-FP8 (native Vision Encoder + MTP).
   worldshell doctor     Check GPU/vLLM health and run 1-point non-privileged 3D camera geometry checks.
-  worldshell eval       Run frozen WorldShell v4 evaluations on any supported benchmark suite.
+  worldshell eval       Run frozen WorldShell v5 evaluations on any supported benchmark suite.
+  worldshell hl-evolve  Run autonomous WorldShell-HL (Heuristic Learning) code evolution over 3D physics.
   worldshell summarize  Generate a verified reproduction scorecard (Wilson 95% CI, pure-text %, cost) from JSONL logs.
 """
 import argparse
@@ -13,6 +14,7 @@ import json
 import math
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -143,7 +145,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         else:
             py = _find_suite_python("libero-long" if s == "libero" else "robocasa365", ws)
             cmd = [py, str(REPO_ROOT / "worldshell/hal/hal_robosuite.py"), "--verify-geom", s]
-            env = {**os.environ, "MPLBACKEND": "Agg", "MUJOCO_GL": os.environ.get("MUJOCO_GL", "egl"), "PYTHONPATH": str(REPO_ROOT)}
+            default_gl = "cgl" if platform.system() == "Darwin" else "egl"
+            env = {**os.environ, "MPLBACKEND": "Agg", "MUJOCO_GL": os.environ.get("MUJOCO_GL", default_gl), "PYTHONPATH": str(REPO_ROOT)}
         print(f"[GEOM:{s}] running {' '.join(cmd)}...")
         p = subprocess.run(cmd, cwd="/tmp", env=env, text=True, capture_output=True)
         passed = p.returncode == 0 and "GEOM_VERIFY_PASSED" in p.stdout
@@ -267,6 +270,30 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_hl_evolve(args: argparse.Namespace) -> int:
+    ws = pathlib.Path(args.workspace).resolve()
+    py = _find_suite_python("libero-long", ws)
+    out_dir = pathlib.Path(args.out).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    default_gl = "cgl" if platform.system() == "Darwin" else "egl"
+    env = {
+        **os.environ,
+        "MPLBACKEND": "Agg",
+        "MUJOCO_GL": os.environ.get("MUJOCO_GL", default_gl),
+        "PYTHONPATH": f"{REPO_ROOT}:{REPO_ROOT/'worldshell/core'}:{REPO_ROOT/'worldshell/hal'}:{REPO_ROOT/'worldshell/hl'}",
+    }
+    cmd = [
+        py,
+        str(REPO_ROOT / "scripts/run_ws_hl_evolution.py"),
+        "--generations", str(args.generations),
+        "--seeds", str(args.seeds),
+        "--model", args.model,
+        "--out_dir", str(out_dir),
+    ]
+    print(f"[worldshell hl-evolve] running {' '.join(cmd)}")
+    return subprocess.call(cmd, env=env)
+
+
 def cmd_summarize(args: argparse.Namespace) -> int:
     root = pathlib.Path(args.results)
     files = [root] if root.is_file() else sorted(root.rglob("*.jsonl"))
@@ -369,6 +396,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--conf-threshold", type=float, default=0.72)
     p_ev.add_argument("--max-sparse", type=int, default=5)
     p_ev.set_defaults(func=cmd_eval)
+
+    p_hl = sub.add_parser("hl-evolve", help="Run WorldShell-HL autonomous Heuristic Learning evolution (`Gen 0 -> Gen K`)")
+    p_hl.add_argument("--generations", type=int, default=2, help="Number of outer-loop HL evolution steps after Gen 0")
+    p_hl.add_argument("--seeds", type=int, default=2, help="Official init_state seeds per task")
+    p_hl.add_argument("--model", default="gpt-6.3-astra", help="Frontier Coding/Vis2CLI model (e.g. gpt-6.3-astra)")
+    p_hl.add_argument("--out", default=str(REPO_ROOT / "results/hl_evolution"))
+    p_hl.add_argument("--workspace", default=str(REPO_ROOT / "third_party"))
+    p_hl.set_defaults(func=cmd_hl_evolve)
 
     p_sum = sub.add_parser("summarize", help="Summarize reproduction results & Wilson 95%% CI from JSONL logs")
     p_sum.add_argument("--results", default=str(REPO_ROOT / "results"))

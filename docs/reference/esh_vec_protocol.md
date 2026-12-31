@@ -89,7 +89,17 @@ Local `Qwen4` vision returns normalized `[0..1000]` pixel coordinates (automatic
 - `clear_z_add`: clamped to `[-0.02, +0.10] m`; `grip_delta`: clamped to `[-0.10, +0.14]`.
 - `margin_scale`: clamped to `[0.10, 1.0]`.
 
-## 4. Environment Variables
+## 4. `WorldShell-HL` Pure-Python Heuristic Kernel Contract (`worldshell/hl/`)
+
+Every outer-loop evolved heuristic module (`worldshell/hl/seed_gen0.py` -> `worldshell/hl/evolved_heuristics.py`) runs on CPU in `<1 ms` (`0` GPU, `\$0.00` runtime cost) and must pass `ASTNonPrivilegedGuard` + `PhysicalRegressionGate`:
+
+| Function | Signature | Verification & Safety Contract |
+|---|---|---|
+| `extract_3d_factors` | `(pts_world: ndarray, ee_pos: ndarray, ee_rot: ndarray, role: str) -> Dict` | Allowed imports: `math`, `numpy`, `scipy`, `typing` only. Zero `.sim`/`.body_xpos`/`.qpos` or proper-noun strings. Must mask self-gripper wrist knuckles (`dot(p - ee_pos, ee_rot[:,2]) < 0.024m`) and return `pos`, `extent`, `z_bot`, `z_top`, `cavity_drop_m`, `is_hollow`, `span_fit`, `rim_point`, `rim_radial_xy`, `minor_axis_xy`. |
+| `solve_grasp_plan` | `(entity: Dict, ee_pos: ndarray, default_top_rot: ndarray) -> Dict` | Returns finite `(3,)` `pre_pos`, `grasp_pos`, `lift_pos`, valid SO(3) `rot_mat` (`det=+1`), `site_used` (`rim` \| `center`), and bounded `pre_jaw_m` in `[0.002, 0.082]`. |
+| `solve_place_plan` | `(dest: Dict, held_entity: Optional[Dict], ee_pos: ndarray, ee_rot: ndarray, default_top_rot: ndarray, depth_pts: Optional[ndarray]) -> Dict` | Returns finite `(3,)` `pre_pos`, `drop_pos`, valid SO(3) `rot_mat`, `approach` (`top` \| `front`), compensating `held_dz_base` on flat supports and avoiding occupied depth quadrants (`<= 2.8 cm` shift) in multi-object receptacles. |
+
+## 5. Environment Variables
 
 | Variable | Default | Purpose |
 |---|---|---|

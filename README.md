@@ -14,6 +14,8 @@ Whenever the model reports low confidence (`conf < 0.72`) or real physical telem
 
 In **`WorldShell v5.1`**, manipulation is preceded by an explicit **Phase-0 Environment & Task Probe**: the robot inspects embodiment limits, performs non-contact `eye_in_hand` wrist RGB-D hover scans (`+14.5 cm`) over wide/hollow vessels or recessed mechanisms to measure 3D physical factors (`span_fit`, `cavity_drop_m`, `.rim` / `.free_slot` / `.cavity` sub-anchors), and synthesizes a task-grounded **Base CLI** out of `;`-composable **Fundamental CLI Atomic Units** (`jaw_unit`, `pose_unit`, `wrist_unit`, `compliance_unit`, `sense_unit`, `base_unit`) plus a self-growing class/verb ontology (`def_class`, `def_cli`).
 
+In **`WorldShell-HL` (`v0.6.0`)**, `WorldShell` fuses with **Heuristic Learning (*Learning Beyond Gradients*)**: starting from a minimal 70-line centroid seed (`worldshell/hl/seed_gen0.py`), an outer-loop Coding Architect (`gpt-6.3-astra`) diagnoses real 3D rollout failure traces and autonomously evolves `<1 ms` CPU pure-Python 3D point-cloud detectors and SE(3) grasp/place planners (`worldshell/hl/evolved_heuristics.py`), statically verified by `ASTNonPrivilegedGuard` (`0` simulator attributes, `0` task proper nouns) and `PhysicalRegressionGate` (`0` catastrophic forgetting).
+
 ```mermaid
 flowchart LR
   A["Pure-Text CLI Turn<br/>cmd | conf=0.xx (0 imgs)"] --> B{"Tool-Side Gate<br/>VisionGatePolicy"}
@@ -35,11 +37,14 @@ All evaluations run strictly without privileged simulator state (calibrated RGB-
 | **LADDER SimplerEnv-Long** (54 tasks, 1,296 eps) | `WorldShell v4` (100% local `Qwen4-35B-A3B-FP8`, `95.4%` pure-text, 52/54 unseen) | **`38.3 ± 2.7%`** (`#3` overall, `#1` local; `83.7%` recovery) | **`\$0.00`** (vs `GPT-Policy \$5,004`) |
 | **DexArena NutBoltLong** (58-DoF dual Sharpa hands, 50 eps) | `WorldShell v3.1 / v4` (official 6 RL/VLA baselines all `0/50`) | `16.0%` native (`8/50`) / `4.0%` dual-verified (`2/50`) | `\$0.55` (`v4`, `-69%` vs `v3.1`) |
 | **CALVIN LH-MTLC** (100 official 5-subtask chains, zero-shot) | `WorldShell v4.1 / v5.6` (`99.0–99.4%` pure-text, verified self-grown ontology) | **`Avg. Len. 0.430`** (`v4.1`) / **`0.400`** (`v5.6`, `1/5: 29.0%`, beats supervised `MCIL 0.31`) | **`\$0.00`** |
+| **WorldShell-HL Autonomous Evolution** (`LIBERO` multi-object & hollow-vessel suite, Apple M5 CPU + `gpt-6.3-astra`) | `Gen 0` (`70-LOC` seed) -> `Gen 1` -> `Gen 2` (`5` locked regression gates, `<1 ms` Tier-0 CPU Python) | **`0.0%` -> `12.5%` -> `37.5%`** overall (**`75.0%`** & `0` traps on hollow vessels; `2.8% -> 85.7%` grasp rate) | **`\$1.52`** (entire 3-gen evolution + 24 rollouts) |
 | **Continuum Mechanics Lab** (Liquid 50%/75%/90% + Deformable Cloth) | `WorldShell` adaptive jerk/tilt/tension vector CLI | **`100%` spill-free** (`0.0%` spill across 50/75/90% fill; cloth crease `< 2 mm`) | **`\$0.00`** |
 
 *Live evaluation logs & videos (results-only):* [2009YU/WorldShell-v4-SimplerEnv54](https://huggingface.co/datasets/2009YU/WorldShell-v4-SimplerEnv54) · [LADDER PR #44 (Full SimplerEnv-Long)](https://github.com/insait-institute/ladder/pull/44) · [2009YU/WorldShell-LADDER-Lite](https://huggingface.co/datasets/2009YU/WorldShell-LADDER-Lite) · [LADDER PR #43 (LADDER-Lite)](https://github.com/insait-institute/ladder/pull/43).
 
 ![WorldShell v4 58-DoF Bimanual Assembly Storyboard](assets/worldshell_dexarena_storyboard.png)
+
+![WorldShell-HL Autonomous Heuristic Learning Evolution](assets/worldshell_hl_evolution_results.png)
 
 ## One-Click Reproduction (`./reproduce.sh` & `worldshell` CLI)
 
@@ -75,6 +80,7 @@ worldshell setup --suite all                    # Install isolated uv envs (LIBE
 worldshell serve --daemon --wait-ready          # Boot local vLLM Qwen4-35B-A3B-FP8 (:8001, native vision + MTP)
 worldshell doctor --suite all                   # Verify GPU, vLLM health, and <2cm 3D camera deprojection checks
 worldshell eval --suite libero-long --auto-serve --workers 4
+OPENAI_API_KEY=... worldshell hl-evolve --generations 2 --seeds 2 --model gpt-6.3-astra
 worldshell summarize --results results/         # Print reproduction scorecard with Wilson 95% CI & cost
 ```
 
@@ -83,6 +89,7 @@ worldshell summarize --results results/         # Print reproduction scorecard w
 - **[Architecture & Design Rationale (`docs/architecture.md`)](docs/architecture.md)** — Why compile physical control into a pure-text shell, how bidirectional `Vis2CLI` closes the loop, and the OS-level failure modes we hit and fixed.
 - **[Protocol & Configuration Reference (`docs/reference/esh_vec_protocol.md`)](docs/reference/esh_vec_protocol.md)** — Full `esh-vec v5.1` atomic-unit & vector verb specification, `cli_patch` JSON schema, and environment variables.
 - **`worldshell/core/`** — `cli_ontology.py` (Phase-0 physical factors, atomic units, self-growing ontology), `vis2cli_engine.py`, `llm_clients.py`, `motion_math.py`.
+- **`worldshell/hl/`** — `WorldShell-HL` 3-Speed Heuristic Learning engine (`ast_guard.py`, `regression_gate.py`, `seed_gen0.py`, `hl_compiler.py`, `hl_agent.py`, and autonomously evolved `evolved_heuristics.py`).
 - **`worldshell/hal/`** — Non-privileged RGB-D + proprioception HALs for MuJoCo/`robosuite` (`LIBERO`, `RoboCasa365`) and PyBullet (`CALVIN`).
 - **`worldshell/agents/`** — Unified agents for LADDER, DexArena 58-DoF hands, articulated/mobile benchmarks, and continuum liquid/cloth physics lab.
 

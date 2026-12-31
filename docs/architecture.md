@@ -74,3 +74,28 @@ First, **Phase 0 probes the environment and task before any manipulative contact
 Second, every high-level action decomposes into `;`-chainable **Tier-0 Fundamental CLI Atomic Units** (`jaw_unit`, `pose_unit`, `wrist_unit`, `compliance_unit`, `sense_unit`, `base_unit`) addressing explicit 3D sub-anchors (`.center`, `.rim`, `.handle`, `.cavity`, `.free_slot`, `.side`). Pre-shaping `jaw_unit --width=0.052` before descending onto `#black_bowl.rim` aligns the finger-sliding axis radially across the 1 cm wall on any robot base orientation (`compute_jaw_align_yaw`), while `.free_slot` evaluates four interior depth quadrants of a receptacle to place subsequent items into the lowest unoccupied valley.
 
 Third, the CLI ontology **grows at runtime without memorizing scene coordinates**. Both Phase-0 synthesis, sparse `Vis2CLI` visual audits, and pure-text runtime calls (`def_class`, `def_cli`) can register new physical archetypes and composite multi-unit verbs. `CLIOntologyEngine.promote_verified_growth` promotes a newly defined class or verb into persistent storage (`WORLDSHELL_ONTOLOGY_PATH`, protected by `flock`) only when its body contains zero hardcoded `--pos=(x,y,z)` literals and achieves a verified non-privileged physical transition (confirmed jaw hold or compliant joint displacement).
+
+## 7. `WorldShell-HL`: 3-Speed Heuristic Learning (`Learning Beyond Gradients`)
+
+Even a self-growing declarative CLI ontology (`def_class`, `def_cli`) leaves continuous 3D geometric reasoning—such as masking the robot's own fingers out of an eye-in-hand depth map, distinguishing a hollow ceramic rim from a solid cardboard box, or balancing vertical bottom clearance against deep receptacle rim height—locked inside hand-authored engine code. Updating neural policy weights via RL or imitation learning requires thousands of GPU rollouts and suffers from catastrophic forgetting whenever fixing one manipulation edge case silently degrades another.
+
+`WorldShell-HL` (`worldshell/hl/`) adapts Heuristic Learning (*Learning Beyond Gradients* / *Beating Neural Nets with Code*) to non-privileged embodied control. Instead of backpropagating gradients into a policy network, an outer-loop frontier Coding Architect (`gpt-6.3-astra`) diagnoses real 3D physical failure traces and compiles general 3D point-cloud detectors and SE(3) grasp/place planners directly into executable pure-Python heuristics (`evolved_heuristics.py`).
+
+```mermaid
+flowchart TD
+    S0["Gen-0 Minimal Seed (seed_gen0.py)"] --> R["Non-Privileged Rollouts (RGB-D + Proprioception)"]
+    R -->|"Physical Traces: [TRAP_GRASP_MISS], 3D Cloud quantiles, Vis2CLI Audits"| C["Outer-Loop HL Compiler (gpt-6.3-astra)"]
+    C --> G1["ASTNonPrivilegedGuard (0 sim/qpos, 0 task proper nouns)"]
+    G1 --> G2["PhysicalRegressionGate (<20 ms CPU SO(3) & Experience Unit Tests)"]
+    G2 -->|"Compile-Test-Fix Loop"| C
+    G2 -->|"All Gates Green"| P["Promoted Tier-0 Heuristics (Gen k+1, <1 ms CPU, $0)"]
+    P --> R
+```
+
+Three architectural boundaries keep code evolution physically grounded and prevent reward hacking:
+
+First, **an AST-enforced non-privileged sandbox (`ast_guard.py`) blocks simulator leaks and per-task memorization at compile time**. Every candidate module is statically parsed before import. Only `math`, `numpy`, `scipy`, and `typing` may be imported; any access to simulator attributes (`.sim`, `.body_xpos`, `.qpos`, `.unwrapped`, `check_success`) or task-specific proper-noun strings (`"moka"`, `"alphabet"`, `"tomato"`, `"cream_cheese"`, `"butter"`) is rejected immediately. Evolved code sees only calibrated `(N, 3)` RGB-D point clouds, end-effector proprioception (`ee_pos`, `ee_rot`), and generic structural roles.
+
+Second, **an accumulating physical regression bank (`regression_gate.py`) eliminates catastrophic forgetting**. Whenever rollout telemetry exposes a physical failure family—such as wrist point-cloud height jumps from unmasked parallel fingers, wide-vessel grasp misses exceeding the `7.8 cm` Panda jaw span, or tall vessels colliding with flat supports—`HLCompiler` permanently unlocks the corresponding geometric unit test in `PhysicalRegressionGate`. Every future generation must satisfy `det(R) = +1` SO(3) rotation contracts, `<150 ms` full-suite CPU latency, and every previously unlocked physical invariant before promotion; failed candidates receive exact unit-test diagnostics in an automated compile-test-fix loop.
+
+Third, **execution splits cleanly into a 3-speed neural-to-code hierarchy**. Evolved **Tier-0** Python heuristics (`extract_3d_factors`, `solve_grasp_plan`, `solve_place_plan`) run locally on CPU in `<1 ms` (`0` GPU, `\$0.00` runtime cost) on every hover probe, grasp, and placement. **Tier-1** pure-text CLI orchestration emits one closed-loop command per turn (`grasp_vec #black_bowl | conf=0.92`) with zero runtime images. **Tier-2** sparse multimodal vision (`Vis2CLI`) and outer-loop `HLCompiler` synthesis activate only at `t=0`, on confidence/physical anomalies, or between generations—turning expensive multimodal intelligence into permanent, zero-cost, human-auditable Python control laws.
