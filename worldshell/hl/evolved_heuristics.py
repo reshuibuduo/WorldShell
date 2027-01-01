@@ -1,8 +1,4 @@
-"""evolved_heuristics.py - Generation 2 corrected geometric heuristics.
-
-Uses observed point-cloud geometry, structural classifications, and robot
-proprioception only. All distances are in metres.
-"""
+"""Generation 3: clearance-aware geometry, grasping and wrist dynamics."""
 
 import math
 import numpy as np
@@ -12,552 +8,530 @@ from typing import Any, Dict, List, Optional, Tuple
 def extract_3d_factors(
     pts_world: np.ndarray, ee_pos: np.ndarray, ee_rot: np.ndarray, role: str
 ) -> Dict[str, Any]:
-    """Isolate target geometry and distinguish solid tops from hollow rims."""
-    tcp = np.asarray(ee_pos, dtype=float).reshape(3)
-    rot = np.asarray(ee_rot, dtype=float).reshape(3, 3)
+    """Separate foreground, recover support and identify accessible rim walls."""
     pts = np.asarray(pts_world, dtype=float)
-
-    fallback = {
-        "pos": tcp - np.array([0.0, 0.0, 0.125]),
-        "extent": np.full(3, 0.05),
-        "z_bot": float(tcp[2] - 0.15),
-        "z_top": float(tcp[2] - 0.10),
-        "cavity_drop_m": 0.0,
-        "is_hollow": False,
-        "span_fit": "direct",
-        "rim_point": None,
-        "rim_radial_xy": None,
-        "minor_axis_xy": np.array([0.0, 1.0]),
-        "minor_width_m": 0.05,
-        "geometry_valid": False,
-        "point_count": 0,
-        "masked_point_count": 0,
-        "clutter_point_count": 0,
-        "radial_void": False,
-        "distributed_wall": False,
-        "observed_core": False,
-        "solid_lid": False,
-    }
-
+    ee = np.asarray(ee_pos, dtype=float)
+    rot = np.asarray(ee_rot, dtype=float)
     if pts.ndim != 2 or pts.shape[1] != 3:
-        return fallback
-
+        pts = np.empty((0, 3))
     pts = pts[np.all(np.isfinite(pts), axis=1)]
-    if not len(pts):
-        return fallback
 
-    # Remove fingers and knuckles using the TCP forward direction.
-    forward = rot[:, 2].copy()
-    norm = float(np.linalg.norm(forward))
-    if norm > 1e-9:
-        relative = pts - tcp
-        axial = relative @ (forward / norm)
-        nearby = np.sum(relative * relative, axis=1) < 0.13**2
-        self_mask = nearby & (axial < 0.024)
-        fallback["masked_point_count"] = int(np.count_nonzero(self_mask))
-        pts = pts[~self_mask]
+    # Reject the robot's own fingers in the measured TCP frame.
+    rel = pts - ee
+    fwd_tcp = rot[:, 2]
+    self_mask = (np.linalg.norm(rel, axis=1) < 0.130) & ((rel @ fwd_tcp) < 0.024)
+    masked_count = int(np.count_nonzero(self_mask))
+    pts = pts[~self_mask]
 
     if not len(pts):
-        return fallback
+        return {
+            "pos": ee - np.array([0.0, 0.0, 0.125]),
+            "extent": np.array([0.05, 0.05, 0.05]),
+            "z_bot": float(ee[2] - 0.150), "z_top": float(ee[2] - 0.100),
+            "cavity_drop_m": 0.0, "is_hollow": False, "solid_lid": False,
+            "span_fit": "direct", "rim_point": None, "rim_radial_xy": None,
+            "minor_axis_xy": np.array([0.0, 1.0]),
+            "masked_point_count": masked_count, "point_count": 0,
+        }
 
-    # Isolate connected surfaces before computing bounds or cavity relief.
-    # Vertical separation is weighted more strongly than lateral separation.
-    original_count = len(pts)
+    scene = pts
     median_xy = np.median(pts[:, :2], axis=0)
-    overhead = np.linalg.norm(tcp[:2] - median_xy) <= 0.10
+    overhead = np.linalg.norm(ee[:2] - median_xy) <= 0.100
+    support_z = None
+    basal_pts = np.empty((0, 3))
 
-    if overhead and len(pts) >= 16 and role in {"object", "container"}:
+    # Remove broad support sheets before connected-component segmentation.
+    if role == "object" and len(pts) >= 24:
+        floor = float(np.percentile(pts[:, 2], 4))
+        basal = np.abs(pts[:, 2] - floor) <= 0.0035
+        elevated = pts[:, 2] > floor + 0.006
+        if np.count_nonzero(basal) >= 8 and np.count_nonzero(elevated) >= 8:
+            bb = np.percentile(pts[basal, :2], [3, 97], axis=0)
+            hb = np.percentile(pts[elevated, :2], [3, 97], axis=0)
+            bs, hs = bb[1] - bb[0], hb[1] - hb[0]
+            outside = np.any(
+                (pts[basal, :2] < hb[0] - 0.008)
+                | (pts[basal, :2] > hb[1] + 0.008), axis=1
+            )
+            broad = np.all(bs > 1.15 * hs + 0.006) or (
+                np.max(bs) > 0.115 and np.mean(outside) > 0.18
+                and np.prod(bs) > 1.20 * np.prod(hs)
+            )
+            if broad:
+                basal_pts = pts[basal]
+                support_z = float(np.median(basal_pts[:, 2]))
+                pts = pts[pts[:, 2] > support_z + 0.004]
+
+    # Anisotropic radius graph, indexed by sorted X to bound memory usage.
+    if len(pts) >= 8 and (overhead or role == "object"):
         scaled = pts * np.array([1.0, 1.0, 1.5])
         radius = 0.026
-        cells = np.floor(scaled / radius).astype(np.int64)
-        buckets = {}
-
-        for i, cell in enumerate(cells):
-            buckets.setdefault(tuple(cell), set()).add(i)
-
-        offsets = [(a, b, c) for a in (-1, 0, 1)
-                   for b in (-1, 0, 1) for c in (-1, 0, 1)]
-        visited = np.zeros(len(pts), dtype=bool)
+        order = np.argsort(scaled[:, 0])
+        sx = scaled[order, 0]
+        left = np.searchsorted(sx, scaled[:, 0] - radius)
+        right = np.searchsorted(sx, scaled[:, 0] + radius, side="right")
+        unseen = np.ones(len(pts), dtype=bool)
         components = []
 
-        for seed in range(len(pts)):
-            if visited[seed]:
+        for seed in order:
+            if not unseen[seed]:
                 continue
-
-            visited[seed] = True
-            buckets[tuple(cells[seed])].discard(seed)
-            component = [seed]
-            cursor = 0
-
-            while cursor < len(component):
-                i = component[cursor]
-                cursor += 1
-                x, y, zc = cells[i]
-
-                for a, b, c in offsets:
-                    bucket = buckets.get((x + a, y + b, zc + c))
-                    if not bucket:
-                        continue
-
-                    indices = np.fromiter(bucket, dtype=np.int64)
-                    diff = scaled[indices] - scaled[i]
-                    hits = indices[np.sum(diff * diff, axis=1) <= radius**2]
-
-                    if len(hits):
-                        visited[hits] = True
-                        bucket.difference_update(hits.tolist())
-                        component.extend(hits.tolist())
-
-            if len(component) >= 8:
-                indices = np.asarray(component, dtype=np.int64)
-                cloud = pts[indices]
-                lo, hi = np.percentile(cloud[:, :2], [2, 98], axis=0)
-                center = 0.5 * (lo + hi)
-                distance = float(np.linalg.norm(center - tcp[:2]))
-                components.append((distance, indices, lo, hi, center))
+            stack, members = [int(seed)], []
+            unseen[seed] = False
+            while stack:
+                i = stack.pop()
+                members.append(i)
+                ids = order[left[i]:right[i]]
+                ids = ids[unseen[ids]]
+                if len(ids):
+                    delta = scaled[ids] - scaled[i]
+                    near = ids[np.sum(delta * delta, axis=1) <= radius**2]
+                    unseen[near] = False
+                    stack.extend(near.tolist())
+            if len(members) >= 8:
+                components.append(np.asarray(members, dtype=int))
 
         if components:
-            distances = np.array([item[0] for item in components])
-            nearest = float(np.min(distances))
-            choices = np.flatnonzero(distances <= nearest + 0.003)
-            sizes = [len(components[i][1]) for i in choices]
-            best = int(choices[np.argmax(sizes)])
-            _, selected, lo, hi, center = components[best]
-            keep = [selected]
+            bounds = np.asarray([
+                np.percentile(pts[idx, :2], [3, 97], axis=0)
+                for idx in components
+            ])
+            centers = np.mean(bounds, axis=1)
+            sizes = bounds[:, 1] - bounds[:, 0]
+            anchor = ee[:2] if overhead else np.median(pts[:, :2], axis=0)
+            primary = int(np.argmin(np.linalg.norm(centers - anchor, axis=1)))
+            selected = [components[primary]]
 
-            # Preserve concentric floor/rim surfaces separated by missing
-            # depth returns, without merging neighboring object footprints.
-            for j, (_, indices, other_lo, other_hi, other_center) in enumerate(components):
-                if j == best:
+            # Retain concentric floor, lid and wall components, not neighbors.
+            for j, idx in enumerate(components):
+                if j == primary:
                     continue
-
-                separation = float(np.linalg.norm(other_center - center))
-                size = hi - lo
-                other_size = other_hi - other_lo
+                separation = np.linalg.norm(centers[j] - centers[primary])
+                outer_size = np.maximum(sizes[j], sizes[primary])
                 nested = (
-                    (np.all(other_lo >= lo - 0.006) and np.all(other_hi <= hi + 0.006))
-                    or (np.all(lo >= other_lo - 0.006) and np.all(hi <= other_hi + 0.006))
+                    np.all(sizes[j] <= sizes[primary] + 0.010)
+                    or np.all(sizes[primary] <= sizes[j] + 0.010)
                 )
+                tolerance = min(0.022, 0.008 + 0.13 * np.min(outer_size))
+                if nested and separation <= tolerance:
+                    selected.append(idx)
+            pts = pts[np.concatenate(selected)]
 
-                if separation <= 0.012 and nested and np.min(np.maximum(size, other_size)) > 0.055:
-                    keep.append(indices)
+    low, high = np.percentile(pts, [2, 98], axis=0)
+    center_xy = 0.5 * (low[:2] + high[:2])
+    extent = np.maximum(high - low, 0.001)
+    z_bot, z_top = float(low[2]), float(high[2])
+    z = pts[:, 2]
 
-            pts = pts[np.concatenate(keep)]
-
-    count = len(pts)
-    xy, z = pts[:, :2], pts[:, 2]
-    trim = 1.0 if count >= 40 else 0.0
-
-    lo, hi = np.percentile(xy, [trim, 100.0 - trim], axis=0)
-    z_bot = float(np.percentile(z, 2.0 * trim))
-    z_top = float(np.percentile(z, 100.0 - trim))
-    center = 0.5 * (lo + hi)
-    extent_xy = np.maximum(hi - lo, 0.015)
-    min_xy = float(np.min(extent_xy))
-    max_xy = float(np.max(extent_xy))
-    delta = xy - center
-
-    # Principal footprint direction determines the narrow jaw-closing axis.
-    valid = np.all((xy >= lo - 0.003) & (xy <= hi + 0.003), axis=1)
-    footprint = xy[valid] if np.count_nonzero(valid) >= 3 else xy
-    minor = np.eye(2)[int(np.argmin(extent_xy))]
-
-    if len(footprint) >= 3:
-        centered = footprint - np.mean(footprint, axis=0)
-        covariance = centered.T @ centered / len(footprint)
-        values, vectors = np.linalg.eigh(covariance)
-
-        if values[1] > 1e-10 and values[0] < 0.95 * values[1]:
-            minor = vectors[:, 0].copy()
-
-    if minor[0] < -1e-9 or (abs(minor[0]) <= 1e-9 and minor[1] < 0):
-        minor = -minor
-
-    projection = (footprint - center) @ minor
-    bounds = np.percentile(projection, [trim, 100.0 - trim])
-    minor_width = max(0.015, float(bounds[1] - bounds[0]))
-
-    # Measure radial relief. The lower core percentile alone is insufficient:
-    # a solid lid can coexist with bottom or table returns in the same crop.
-    radii = np.linalg.norm(delta, axis=1)
-    r_max = max(float(np.percentile(radii, 100.0 - 0.5 * trim)), 1e-9)
-    r = radii / r_max
-    core = r <= 0.38
-    inner = r <= 0.55
-    annulus = (r >= 0.58) & (r <= 0.98)
-    outer = (r >= 0.58) & (r <= 1.06)
-    shell = (r >= 0.78) & (r <= 1.06)
-
-    observed_core = bool(np.any(core))
-    wall_z = z_top
-    drop = 0.0
-    distributed = False
-    radial_void = False
-    solid_lid = False
-    recessed_core = False
-
-    if count >= 6 and r_max > 0.012 and np.count_nonzero(outer) >= 3:
-        wall_z = float(np.percentile(z[outer], 80))
-
-        if np.count_nonzero(annulus) >= 3:
-            wall_z = max(wall_z, float(np.percentile(z[annulus], 80)))
-        if np.count_nonzero(shell) >= 3:
-            wall_z = max(wall_z, float(np.percentile(z[shell], 85)))
-
-        angles = np.mod(np.arctan2(delta[:, 1], delta[:, 0]), 2.0 * math.pi)
-        sectors = np.floor(angles * 12.0 / (2.0 * math.pi)).astype(int)
-        reference = core if observed_core else inner
-
-        if np.any(reference):
-            floor_z = float(np.percentile(z[reference], 30))
-            elevated = outer & (z >= floor_z + 0.016)
-            distributed = bool(
-                np.count_nonzero(elevated) >= 4
-                and len(np.unique(sectors[elevated])) >= 4
-            )
-
-            if distributed:
-                wall_z = max(wall_z, float(np.percentile(z[elevated], 65)))
-
-            raw_drop = max(0.0, wall_z - floor_z)
-            core_upper = float(np.percentile(z[reference], 80))
-            upper_drop = max(0.0, wall_z - core_upper)
-
-            # A genuine opening has a recessed upper interior surface.
-            # A box instead presents a populated top plane across its center,
-            # even when lower returns make its apparent relief substantial.
-            high_core = reference & (z >= wall_z - 0.009)
-            high_inner = inner & (z >= wall_z - 0.009)
-            core_count = int(np.count_nonzero(reference))
-            high_count = int(np.count_nonzero(high_core))
-            high_fraction = high_count / max(core_count, 1)
-            high_coverage = len(np.unique(sectors[high_inner]))
-
-            solid_lid = bool(
-                (high_count >= 2 and high_fraction >= 0.18)
-                or (high_count >= 3 and high_coverage >= 4)
-                or (core_count >= 3 and upper_drop < 0.012)
-            )
-
-            recessed_core = bool(
-                raw_drop >= 0.016 and upper_drop >= 0.012 and not solid_lid
-            )
-
-            # Suppress the false cavity measurement itself, not just the
-            # classification, so downstream consumers cannot revive it.
-            drop = min(raw_drop, upper_drop) if solid_lid else raw_drop
-
-        # A well-sampled empty circular opening can be recognized even when
-        # the camera cannot see a floor. A populated lid vetoes this path.
-        p20, p80 = np.percentile(radii, [20, 80])
-        radial_void = bool(
-            not solid_lid
-            and np.count_nonzero(shell) >= 8
-            and len(np.unique(sectors[shell])) >= 7
-            and np.mean(core) < 0.035
-            and np.mean(shell) >= 0.50
-            and p20 >= 0.65 * p80
-            and min_xy >= 0.65 * max_xy
+    # A visible planar top is not evidence of a millimeter-thick payload.
+    if support_z is not None:
+        local = np.abs(basal_pts[:, :2] - center_xy)
+        under = np.all(local <= 0.5 * extent[:2] + 0.008, axis=1)
+        nearby = np.all(local <= 0.5 * extent[:2] + 0.025, axis=1)
+        supported = np.count_nonzero(under) >= 3 or (
+            np.count_nonzero(nearby) >= 8 and z_top - z_bot < 0.008
         )
+        if supported and 0.004 < z_top - support_z < 0.200:
+            z_bot = min(z_bot, support_z)
+            extent[2] = max(0.001, z_top - z_bot)
 
-    hollow = bool(
-        role not in {"handle", "button", "switch", "knob"}
-        and min_xy > 0.055
-        and not solid_lid
-        and (radial_void or (recessed_core and distributed))
-    )
+    xy = pts[:, :2] - center_xy
+    minor_axis = np.array([0.0, 1.0])
+    principal_center = center_xy.copy()
+    anisotropy = 1.0
 
-    # Select an actual elevated wall point, biased toward the approaching TCP.
-    rim_point = None
-    rim_radial = None
+    if len(pts) >= 3:
+        centered = xy - np.mean(xy, axis=0)
+        values, vectors = np.linalg.eigh(centered.T @ centered / (len(pts) - 1))
+        if values[1] > 1e-10:
+            minor_axis = vectors[:, 0].copy()
+            if minor_axis[1] < 0:
+                minor_axis = -minor_axis
+            anisotropy = float(values[1] / max(values[0], 1e-10))
+            projected = xy @ vectors
+            pb = np.percentile(projected, [3, 97], axis=0)
+            principal_center += vectors @ np.mean(pb, axis=0)
+
+    half = np.maximum(0.5 * extent[:2], 0.005)
+    rho = np.linalg.norm(xy / half, axis=1)
+    core, outer = rho <= 0.52, rho >= 0.74
+    cavity_drop, hollow, solid_lid = 0.0, False, False
+    rim_point, rim_radial = None, None
+    rim_candidates, rim_scores = [], []
+
+    if np.count_nonzero(outer) >= 5:
+        wall_z = float(np.percentile(z[outer], 80))
+        core_z = z[core]
+        if len(core_z) < 3 and support_z is not None and np.min(extent[:2]) > 0.055:
+            ring = outer & (z >= wall_z - 0.010)
+            angles = np.arctan2(xy[ring, 1], xy[ring, 0])
+            sectors = np.floor((angles + math.pi) * 4 / math.pi).astype(int) % 8
+            if len(np.unique(sectors)) >= 6:
+                basal_rho = np.linalg.norm(
+                    (basal_pts[:, :2] - center_xy) / half, axis=1
+                )
+                core_z = basal_pts[basal_rho <= 0.45, 2]
+
+        if len(core_z) >= 3:
+            cavity_drop = max(0.0, wall_z - float(np.percentile(core_z, 30)))
+            high_count = np.count_nonzero(core_z >= wall_z - 0.007)
+            solid_lid = bool(
+                np.percentile(core_z, 85) >= wall_z - 0.007
+                and high_count >= max(2, math.ceil(0.15 * len(core_z)))
+            )
+            hollow = bool(
+                cavity_drop >= 0.016 and np.min(extent[:2]) > 0.055
+                and not solid_lid
+            )
 
     if hollow:
-        near = tcp[:2] - center
-        length = float(np.linalg.norm(near))
-        near = near / length if length > 0.005 else np.array([0.0, -1.0])
-        half = 0.5 * extent_xy
-        ellipse_r = np.linalg.norm(delta / half, axis=1)
+        # Upper annulus is less biased by asymmetric handles and lower walls.
+        band = outer & (z >= z_top - 0.012)
+        if np.count_nonzero(band) >= 12:
+            rb = np.percentile(pts[band, :2], [4, 96], axis=0)
+            candidate = np.mean(rb, axis=0)
+            if (np.all(rb[1] - rb[0] >= 0.65 * extent[:2])
+                    and np.linalg.norm(candidate - center_xy) <= 0.015):
+                center_xy = candidate
+                xy = pts[:, :2] - center_xy
 
-        mask = (
-            (ellipse_r >= 0.72) & (ellipse_r <= 1.12)
-            & (radii >= 0.35 * min_xy) & (z >= wall_z - 0.010)
-        )
-        candidates = np.flatnonzero(mask)
+        if not np.any(band):
+            band = outer
+        angles = np.arctan2(xy[:, 1], xy[:, 0])
+        sectors = np.floor((angles + math.pi) * 12 / math.pi).astype(int) % 24
+        obstacles = scene[
+            (scene[:, 2] > z_top + 0.012)
+            & (scene[:, 2] < z_top + 0.175)
+        ]
+        radial_dist = np.linalg.norm(xy, axis=1)
+        nominal_radius = float(np.median(radial_dist[band]))
 
-        if len(candidates):
-            directions = delta[candidates] / radii[candidates, None]
-            scores = (
-                0.50 * (directions @ near)
-                - 0.35 * np.abs(ellipse_r[candidates] - 0.94)
-                - 0.15 * np.minimum(np.abs(z[candidates] - wall_z) / 0.012, 2.0)
+        # Score observed contacts rather than synthesizing an unseen rim.
+        for sector in np.unique(sectors[band]):
+            ids = np.flatnonzero(band & (sectors == sector))
+            contact = np.median(pts[ids, :2], axis=0)
+            radial = contact - center_xy
+            radius = float(np.linalg.norm(radial))
+            if radius < 0.015:
+                continue
+            radial /= radius
+            tangent = np.array([-radial[1], radial[0]])
+            delta = pts[:, :2] - contact
+            wall = (
+                (np.abs(delta @ radial) < 0.009)
+                & (np.abs(delta @ tangent) < 0.014)
+                & (z >= z_top - 0.025)
             )
-            index = int(candidates[np.argmax(scores)])
-            rim_point = pts[index].copy()
-            rim_radial = delta[index] / radii[index]
-        else:
-            rim_radial = near
-            radius = 0.92 / np.linalg.norm(near / half)
-            rim_point = np.r_[center + radius * near, wall_z]
+            clearance = 0.075
+            if len(obstacles):
+                od = obstacles[:, :2] - contact
+                clearance = min(clearance, float(np.min(np.linalg.norm(od, axis=1))))
+            obstruction = max(0.0, 0.048 - clearance)
+            score = 3.0 * obstruction + 0.60 * abs(radius - nominal_radius)
+            score += 0.008 / math.sqrt(max(1, np.count_nonzero(wall)))
+            score += 0.35 * abs(float(np.median(z[ids])) - z_top)
+            rim_candidates.append(contact)
+            rim_scores.append(score)
 
-        z_top = max(z_top, wall_z)
+        if rim_candidates:
+            contacts = np.asarray(rim_candidates)
+            scores = np.asarray(rim_scores)
+            travel = np.linalg.norm(contacts - ee[:2], axis=1)
+            k = int(np.argmin(scores + 0.10 * travel))
+            contact = contacts[k]
+        else:
+            ids = np.flatnonzero(band)
+            contact = pts[ids[np.argmax(z[ids])], :2]
+        rim_radial = contact - center_xy
+        rim_radial /= max(1e-9, float(np.linalg.norm(rim_radial)))
+        rim_point = np.array([contact[0], contact[1], z_top])
+
+    elif anisotropy > 1.6 and np.linalg.norm(principal_center - center_xy) < 0.008:
+        center_xy = principal_center
 
     return {
-        "pos": np.r_[center, 0.5 * (z_bot + z_top)],
-        "extent": np.r_[extent_xy, max(0.015, z_top - z_bot)],
-        "z_bot": float(z_bot),
-        "z_top": float(z_top),
-        "cavity_drop_m": float(drop),
-        "is_hollow": hollow,
-        "span_fit": "rim_required" if hollow and max_xy > 0.075 else "direct",
-        "rim_point": rim_point,
-        "rim_radial_xy": rim_radial,
-        "minor_axis_xy": minor,
-        "minor_width_m": minor_width,
-        "geometry_valid": bool(count >= 3),
-        "point_count": int(count),
-        "masked_point_count": fallback["masked_point_count"],
-        "clutter_point_count": int(original_count - count),
-        "radial_void": radial_void,
-        "distributed_wall": distributed,
-        "observed_core": observed_core,
+        "pos": np.array([center_xy[0], center_xy[1], 0.5 * (z_bot + z_top)]),
+        "extent": extent, "z_bot": z_bot, "z_top": z_top,
+        "cavity_drop_m": float(cavity_drop), "is_hollow": hollow,
         "solid_lid": solid_lid,
+        "span_fit": "rim_required" if hollow and np.max(extent[:2]) > 0.075 else "direct",
+        "rim_point": rim_point, "rim_radial_xy": rim_radial,
+        "rim_candidates_xy": np.asarray(rim_candidates, dtype=float).reshape(-1, 2),
+        "rim_scores": np.asarray(rim_scores, dtype=float),
+        "minor_axis_xy": minor_axis, "masked_point_count": masked_count,
+        "point_count": int(len(pts)),
     }
 
 
 def solve_grasp_plan(
     entity: Dict[str, Any], ee_pos: np.ndarray, default_top_rot: np.ndarray
 ) -> Dict[str, Any]:
-    """Plan a center grasp or radial rim pinch with sidewall engagement."""
-    pos = np.asarray(entity["pos"], dtype=float).reshape(3)
-    tcp = np.asarray(ee_pos, dtype=float).reshape(3)
-    top_rot = np.asarray(default_top_rot, dtype=float).reshape(3, 3)
-    extent = np.asarray(entity.get("extent", [0.05] * 3), dtype=float).reshape(3)
+    """Choose a clearance-aware radial pinch or minor-axis center grasp."""
+    pos = np.asarray(entity["pos"], dtype=float)
+    ee = np.asarray(ee_pos, dtype=float)
+    extent = np.asarray(entity.get("extent", [0.05, 0.05, 0.05]), dtype=float)
+    base = np.asarray(default_top_rot, dtype=float)
+    top = float(entity.get("z_top", pos[2] + 0.5 * extent[2]))
+    bot = float(entity.get("z_bot", pos[2] - 0.5 * extent[2]))
+    rim = bool(entity.get("is_hollow", False) and np.max(extent[:2]) > 0.075)
 
-    z_bot, z_top = sorted([
-        float(entity.get("z_bot", pos[2] - 0.02)),
-        float(entity.get("z_top", pos[2] + 0.02)),
-    ])
-    min_xy = float(np.min(extent[:2]))
-    max_xy = float(np.max(extent[:2]))
-    drop = float(entity.get("cavity_drop_m", 0.0))
-    kind = entity.get("cli_class", "")
-    declared_rim = entity.get("span_fit") == "rim_required"
-    measured = drop >= 0.016 and min_xy > 0.055
+    if rim:
+        contact = entity.get("rim_point")
+        radial = entity.get("rim_radial_xy")
+        candidates = np.asarray(entity.get("rim_candidates_xy", []), dtype=float)
+        scores = np.asarray(entity.get("rim_scores", []), dtype=float)
+        wrist = ee[:2] - pos[:2]
+        separation = float(np.linalg.norm(wrist))
 
-    if "distributed_wall" in entity and not entity["distributed_wall"]:
-        measured = False
+        # Re-evaluate visibility when the wrist moved after the depth probe.
+        if candidates.ndim == 2 and len(candidates) == len(scores) and len(scores) >= 3:
+            travel = np.linalg.norm(candidates - ee[:2], axis=1)
+            cost = scores + 0.10 * travel
+            if separation > 0.100:
+                directions = candidates - pos[:2]
+                directions /= np.maximum(np.linalg.norm(directions, axis=1)[:, None], 1e-9)
+                facing = directions @ (wrist / separation)
+                # Avoid the directly wrist-facing wall after lateral engagement.
+                cost += 0.014 * np.maximum(facing - 0.35, 0.0)
+            contact = candidates[int(np.argmin(cost))]
+            radial = contact - pos[:2]
 
-    hollow = bool(
-        measured or entity.get("is_hollow", False)
-        or entity.get("radial_void", False) or declared_rim
-        or kind in {"rimmed_hollow", "handled_vessel"}
-    )
-
-    # Solid surface evidence overrides apparent relief from mixed returns.
-    if kind in {"compact_solid", "flat_support"} or entity.get("solid_lid", False):
-        hollow = False
-    if drop < 0.014 and entity.get("observed_core", False) and not entity.get("radial_void", False):
-        hollow = False
-
-    use_rim = hollow and (declared_rim or max_xy > 0.075)
-    target = pos[:2].copy()
-    contact_top = z_top
-
-    axis = entity.get("minor_axis_xy")
-    if axis is None:
-        axis = np.eye(2)[int(np.argmin(extent[:2]))]
-    desired = np.asarray(axis, dtype=float).reshape(2).copy()
-
-    if use_rim:
-        half = np.maximum(0.5 * extent[:2], 0.008)
-        radial = tcp[:2] - pos[:2]
-
-        if entity.get("rim_radial_xy") is not None:
-            supplied = np.asarray(entity["rim_radial_xy"], dtype=float).reshape(2)
-            if np.all(np.isfinite(supplied)) and np.linalg.norm(supplied) > 1e-9:
-                radial = supplied.copy()
-
-        length = float(np.linalg.norm(radial))
-        radial = radial / length if length > 1e-6 else np.array([0.0, -1.0])
-        observed_radius = None
-
-        if entity.get("rim_point") is not None:
-            rim = np.asarray(entity["rim_point"], dtype=float).reshape(3)
-            offset = rim[:2] - pos[:2]
-            radius = float(np.linalg.norm(offset))
-            normalized = float(np.linalg.norm(offset / half))
-
-            if (np.all(np.isfinite(rim)) and radius >= 0.35 * min_xy
-                    and 0.70 <= normalized <= 1.15 and rim[2] >= z_top - 0.020):
-                radial = offset / radius
-                observed_radius = radius
-                contact_top = float(np.clip(rim[2], z_top - 0.012, z_top))
-
-        outer_radius = 1.0 / float(np.linalg.norm(radial / half))
-        radius = 0.92 * outer_radius if observed_radius is None else float(
-            np.clip(observed_radius, 0.78 * outer_radius, outer_radius)
-        )
-
-        target = pos[:2] + radial * radius
-        desired = radial
-        site, jaw, bite = "rim", 0.044, 0.018
+        if radial is not None:
+            axis = np.asarray(radial, dtype=float)[:2].copy()
+        elif contact is not None:
+            axis = np.asarray(contact, dtype=float)[:2] - pos[:2]
+        else:
+            axis = wrist.copy()
+        if np.linalg.norm(axis) < 1e-9:
+            axis = np.array([0.0, 1.0])
+        axis /= np.linalg.norm(axis)
+        if contact is None:
+            radius = 0.5 / np.linalg.norm(axis / np.maximum(extent[:2], 0.001))
+            grasp_xy = pos[:2] + radius * axis
+        else:
+            grasp_xy = np.asarray(contact, dtype=float)[:2].copy()
+        bite, jaw, approach = 0.018, 0.044, 0.120
     else:
-        width = float(entity.get("minor_width_m", min_xy))
-        site = "center"
-        jaw = float(np.clip(width + 0.018, 0.040, 0.078))
-        bite = 0.022
+        axis = np.asarray(entity.get("minor_axis_xy", [0.0, 1.0]), dtype=float)
+        grasp_xy = pos[:2].copy()
+        bite, jaw = 0.022, 0.078
+        approach = 0.085 if top - bot < 0.032 else 0.120
 
-    # Engage vertical sidewalls rather than closing at the visible lid.
-    grasp_z = min(contact_top, max(contact_top - bite, z_bot + 0.010))
-
-    # Panda column 1 is the jaw-opening axis. Parallel jaws have pi symmetry.
-    initial = top_rot[:2, 1]
-    rotation = top_rot.copy()
-
-    if (np.all(np.isfinite(desired)) and np.linalg.norm(desired) > 1e-9
-            and np.linalg.norm(initial) > 1e-9):
-        theta = math.atan2(desired[1], desired[0])
-        theta0 = math.atan2(initial[1], initial[0])
-        yaw = (theta - theta0 + math.pi / 2) % math.pi - math.pi / 2
-        c, s = math.cos(yaw), math.sin(yaw)
-        rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-        rotation = rz @ top_rot
+    # Parallel jaw symmetry permits the minimum equivalent Z rotation.
+    current = base[:2, 1]
+    yaw = math.atan2(axis[1], axis[0]) - math.atan2(current[1], current[0])
+    yaw = (yaw + math.pi / 2) % math.pi - math.pi / 2
+    c, s = math.cos(yaw), math.sin(yaw)
+    rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    grasp_z = max(bot + 0.010, top - bite)
 
     return {
-        "site_used": site,
-        "pre_jaw_m": float(jaw),
-        "pre_pos": np.r_[target, z_top + 0.12],
-        "grasp_pos": np.r_[target, grasp_z],
-        "lift_pos": np.r_[target, z_top + 0.14],
-        "rot_mat": rotation,
+        "site_used": "rim" if rim else "center",
+        "pre_jaw_m": jaw,
+        "pre_pos": np.array([grasp_xy[0], grasp_xy[1], top + approach]),
+        "grasp_pos": np.array([grasp_xy[0], grasp_xy[1], grasp_z]),
+        "lift_pos": np.array([grasp_xy[0], grasp_xy[1], top + 0.140]),
+        "rot_mat": rz @ base,
     }
 
 
 def solve_place_plan(
     dest: Dict[str, Any], held_entity: Optional[Dict[str, Any]],
     ee_pos: np.ndarray, ee_rot: np.ndarray, default_top_rot: np.ndarray,
-    depth_pts: Optional[np.ndarray] = None,
+    depth_pts: Optional[np.ndarray] = None
 ) -> Dict[str, Any]:
-    """Place the held object's center with obstacle and base clearance."""
-    pos = np.asarray(dest["pos"], dtype=float).reshape(3)
-    tcp = np.asarray(ee_pos, dtype=float).reshape(3)
-    current = np.asarray(ee_rot, dtype=float).reshape(3, 3)
-    top_rot = np.asarray(default_top_rot, dtype=float).reshape(3, 3)
-
-    z_bot, z_top = sorted([
-        float(dest.get("z_bot", pos[2] - 0.02)),
-        float(dest.get("z_top", pos[2] + 0.02)),
-    ])
-    extent = np.asarray(dest.get("extent", [0.14, 0.14, 0.10]), dtype=float).reshape(3)
+    """Place the payload center with measured base and grasp-offset clearance."""
+    pos = np.asarray(dest["pos"], dtype=float)
     held = held_entity or {}
-    base = float(held.get("held_dz_base", 0.025))
-    base = max(0.0, base) if np.isfinite(base) else 0.025
-
-    kind = dest.get("cli_class", "")
-    flat = kind == "flat_support"
-    enclosed = kind == "enclosed_cavity"
-    deep = bool(
-        kind == "deep_receptacle"
-        or (not flat and not enclosed and z_top - z_bot >= 0.045
-            and not dest.get("solid_lid", False)
-            and (dest.get("is_hollow", False)
-                 or float(dest.get("cavity_drop_m", 0.0)) >= 0.016))
-    )
-
-    rotation = top_rot.copy()
-    if np.all(np.isfinite(current)) and np.dot(current[:, 2], top_rot[:, 2]) > 0.95:
-        rotation = current.copy()
-
-    target = pos[:2].copy()
+    held_dz_base = float((held_entity or {}).get("held_dz_base", 0.025))
+    top = float(dest.get("z_top", pos[2] + 0.020))
+    bot = float(dest.get("z_bot", pos[2] - 0.020))
+    kind = dest.get("cli_class", "flat_support")
+    front, flat = kind == "enclosed_cavity", kind == "flat_support"
+    rotation = np.asarray(default_top_rot, dtype=float).copy()
+    target_xy = pos[:2].copy()
     site = "center"
-    approach = "front" if enclosed else "top"
 
-    # Compare observed interior quadrants. Missing observations are not
-    # evidence of free space; prefer low, measured regions.
-    if depth_pts is not None and not flat and not enclosed:
-        pts = np.asarray(depth_pts, dtype=float)
+    if flat:
+        drop_z = top + held_dz_base + 0.015
+    elif front:
+        drop_z = bot + held_dz_base + 0.025
+    else:
+        drop_z = max(bot + held_dz_base + 0.025, top + 0.015)
 
-        if pts.ndim == 2 and pts.shape[1] == 3:
-            pts = pts[np.all(np.isfinite(pts), axis=1)]
-            delta = pts[:, :2] - pos[:2]
-            inside = (np.linalg.norm(delta, axis=1) <= 0.045) & (pts[:, 2] >= z_bot - 0.025)
-            delta, heights = delta[inside], pts[inside, 2]
-
-            if len(heights) >= 4:
-                directions = np.array([[1., 1.], [-1., 1.], [1., -1.], [-1., -1.]])
-                directions /= math.sqrt(2.0)
-                quadrant = (delta[:, 0] < 0).astype(int) + 2 * (delta[:, 1] < 0).astype(int)
+    # Search only observed interior regions; missing returns are not free space.
+    if not flat and depth_pts is not None:
+        cloud = np.asarray(depth_pts, dtype=float)
+        if cloud.ndim == 2 and cloud.shape[1] == 3:
+            cloud = cloud[np.all(np.isfinite(cloud), axis=1)]
+            delta = cloud[:, :2] - pos[:2]
+            inside = np.linalg.norm(delta, axis=1) <= 0.045
+            if np.count_nonzero(inside) >= 4:
+                delta, heights = delta[inside], cloud[inside, 2]
+                quadrants = (
+                    (delta[:, 0] >= 0).astype(int)
+                    + 2 * (delta[:, 1] >= 0).astype(int)
+                )
                 scores = np.full(4, np.inf)
-
-                for i in range(4):
-                    samples = heights[quadrant == i]
+                for q in range(4):
+                    samples = heights[quadrants == q]
                     if len(samples):
-                        scores[i] = float(np.percentile(samples, 75))
+                        scores[q] = np.percentile(samples, 75)
+                best = int(np.argmin(scores))
+                direction = np.array([
+                    1.0 if best & 1 else -1.0,
+                    1.0 if best & 2 else -1.0,
+                ])
+                target_xy += direction * (0.026 / math.sqrt(2.0))
+                site = "free_slot"
 
-                valid = np.isfinite(scores)
-                if np.count_nonzero(valid) >= 2 and np.ptp(scores[valid]) >= 0.006:
-                    lowest = float(np.min(scores[valid]))
-                    options = np.flatnonzero(valid & (scores <= lowest + 0.002))
-                    weights = np.where(valid, scores - lowest, 0.0)
-                    occupied = weights @ directions
-                    chosen = int(options[np.argmin(directions[options] @ occupied)])
-                    direction = directions[chosen]
-                    shift = min(0.028, 0.24 * float(np.min(extent[:2])))
-
-                    if held.get("extent") is not None:
-                        size = np.asarray(held["extent"], dtype=float).reshape(3)
-                        clearance = 0.5 * (extent[:2] - size[:2]) - 0.005
-                        shift = min(shift, float(np.min(clearance / np.abs(direction))))
-
-                    if shift > 0.001:
-                        target += shift * direction
-                        site = "free_slot"
-
-    # Release above the support surface or receptacle mouth as appropriate.
-    if enclosed:
-        drop_z = z_bot + base + 0.025
-    elif deep:
-        drop_z = max(z_bot + base + 0.025, z_top + 0.015)
-    else:
-        drop_z = z_top + base + 0.015
-
-    # Transform the measured TCP-minus-object-center offset from the grasp
-    # frame to the planned release frame before positioning the TCP.
+    # Transform the measured grasp-world offset into the release-world frame.
     tcp_offset = np.zeros(2)
+    if held.get("held_grasp_dxy") is not None and held.get("held_grasp_rot") is not None:
+        dxy = np.asarray(held["held_grasp_dxy"], dtype=float)
+        grasp_rot = np.asarray(held["held_grasp_rot"], dtype=float)
+        offset = np.array([dxy[0], dxy[1], 0.0])
+        tcp_offset = ((rotation @ grasp_rot.T) @ offset)[:2]
 
-    if held.get("held_grasp_dxy") is not None:
-        dxy = np.asarray(held["held_grasp_dxy"], dtype=float).reshape(-1)
-
-        if len(dxy) >= 2 and np.all(np.isfinite(dxy[:2])):
-            tcp_offset = dxy[:2].copy()
-
-            if held.get("held_grasp_rot") is not None:
-                grasp_rot = np.asarray(held["held_grasp_rot"], dtype=float)
-
-                if grasp_rot.size == 9 and np.all(np.isfinite(grasp_rot)):
-                    transform = rotation @ grasp_rot.reshape(3, 3).T
-                    tcp_offset = (transform @ np.r_[dxy[:2], 0.0])[:2]
-
-    drop_xy = target + tcp_offset
-    drop_pos = np.r_[drop_xy, drop_z]
-
-    # Stage enclosed insertions horizontally to avoid overhead obstruction.
-    if enclosed:
-        outward = tcp[:2] - target
-        length = float(np.linalg.norm(outward))
-        outward = outward / length if length > 0.01 else np.array([0.0, -1.0])
-        half = 0.5 * np.maximum(extent[:2], 0.02)
-        boundary = float(np.min(half / np.maximum(np.abs(outward), 1e-9)))
-        staging = max(0.12, boundary + 0.055)
-        pre_pos = np.r_[drop_xy + staging * outward, drop_z]
+    drop_xy = target_xy + tcp_offset
+    drop_pos = np.array([drop_xy[0], drop_xy[1], drop_z])
+    pre_pos = drop_pos.copy()
+    if front:
+        outward = np.asarray(ee_pos, dtype=float)[:2] - pos[:2]
+        if np.linalg.norm(outward) < 1e-9:
+            outward = np.array([0.0, -1.0])
+        pre_pos[:2] += 0.150 * outward / np.linalg.norm(outward)
     else:
-        pre_z = max(drop_z + 0.10, z_top + base + 0.12)
-        pre_pos = np.r_[drop_xy, pre_z]
+        pre_pos[2] = max(drop_z + 0.110, top + 0.140)
 
     return {
-        "site_used": site,
-        "approach": approach,
-        "pre_pos": pre_pos,
-        "drop_pos": drop_pos,
+        "site_used": site, "approach": "front" if front else "top",
+        "pre_pos": pre_pos, "drop_pos": drop_pos, "rot_mat": rotation,
+    }
+
+
+def solve_articulation_plan(
+    entity: Dict[str, Any], action_dir: np.ndarray, dist_m: float,
+    ee_pos: np.ndarray, default_top_rot: np.ndarray
+) -> Dict[str, Any]:
+    """Clamp above and below a horizontal bar using a pitched inward tool."""
+    pos = np.asarray(entity["pos"], dtype=float)
+    direction = np.asarray(action_dir, dtype=float).copy()
+    default_rot = np.asarray(default_top_rot, dtype=float)
+    direction /= max(1e-12, float(np.linalg.norm(direction)))
+    up = np.array([0.0, 0.0, 1.0])
+
+    d_xy = np.array([direction[0], direction[1], 0.0])
+    if np.linalg.norm(d_xy) < 1e-9:
+        d_xy = np.asarray(ee_pos, dtype=float) - pos
+        d_xy[2] = 0.0
+    if np.linalg.norm(d_xy) < 1e-9:
+        d_xy = np.array([0.0, 1.0, 0.0])
+    d_xy /= np.linalg.norm(d_xy)
+
+    inward = -d_xy
+    pitch = math.radians(15.0)
+    z_ax = math.cos(pitch) * inward - math.sin(pitch) * up
+    z_ax /= np.linalg.norm(z_ax)
+    y_ax = up - np.dot(up, z_ax) * z_ax
+    y_ax /= np.linalg.norm(y_ax)
+    x_ax = np.cross(y_ax, z_ax)
+
+    # Simultaneous X/Y reversal preserves handedness and forward direction.
+    alignment = np.dot(x_ax, default_rot[:, 0]) + np.dot(y_ax, default_rot[:, 1])
+    if alignment < 0:
+        x_ax, y_ax = -x_ax, -y_ax
+    rotation = np.column_stack((x_ax, y_ax, z_ax))
+    engage = pos + 0.014 * z_ax
+
+    return {
+        "pre_jaw_m": 0.068,
+        "pre_pos": pos - 0.120 * z_ax,
+        "engage_pos": engage,
+        "pull_end_pos": engage + direction * float(dist_m),
         "rot_mat": rotation,
+    }
+
+
+def solve_continuum_transport(
+    fz_trace: np.ndarray, ty_trace: np.ndarray, tare_fz: float,
+    dt_s: float, dist_m: float
+) -> Dict[str, Any]:
+    """Identify payload and slosh resonance from non-privileged wrist F/T."""
+    fz = np.asarray(fz_trace, dtype=float).reshape(-1)
+    ty = np.asarray(ty_trace, dtype=float).reshape(-1)
+    dt = float(dt_s)
+
+    # Exclude the pickup impulse; use a conservative fallback for invalid F/T.
+    settled = fz[len(fz) // 3:]
+    settled = settled[np.isfinite(settled)]
+    mass_kg = 0.500
+    if len(settled) and np.isfinite(tare_fz):
+        mass_kg = abs(float(np.mean(settled)) - float(tare_fz)) / 9.81
+
+    if mass_kg >= 0.500:
+        fill, coaster = 90, "coaster_high"
+        velocity, acceleration, jerk, bank = 0.34, 0.68, 5.5, 0.90
+    elif mass_kg >= 0.375:
+        fill, coaster = 75, "coaster_mid"
+        velocity, acceleration, jerk, bank = 0.38, 0.85, 7.0, 0.85
+    else:
+        fill, coaster = 50, "coaster_low"
+        velocity, acceleration, jerk, bank = 0.42, 1.15, 9.0, 0.70
+
+    fn_hz = 2.925
+    valid = np.isfinite(ty)
+    if np.count_nonzero(valid) >= 8 and np.isfinite(dt) and dt > 0:
+        nfft = 16384
+        samples = np.arange(len(ty), dtype=float)
+        signal = np.interp(samples, samples[valid], ty[valid])[:nfft]
+        time = np.arange(len(signal), dtype=float)
+        time -= np.mean(time)
+        signal -= np.mean(signal)
+        slope = np.dot(time, signal) / max(1e-12, float(np.dot(time, time)))
+        residual = signal - slope * time
+        window = np.hanning(len(residual))
+
+        frequencies = np.fft.rfftfreq(nfft, d=dt)
+        band = np.flatnonzero((frequencies >= 2.05) & (frequencies <= 3.80))
+        raw = np.abs(np.fft.rfft(residual * window, n=nfft))
+
+        if len(band) >= 3 and np.max(raw[band]) > 1e-12:
+            spectrum = raw
+            peak = int(band[np.argmax(raw[band])])
+            low_band = (frequencies >= 0.30) & (frequencies < 2.05)
+            low_power = float(np.max(raw[low_band])) if np.any(low_band) else 0.0
+            edge = peak <= band[0] + 1 or peak >= band[-1] - 1
+
+            # Torque curvature suppresses slow wrist motion, but can amplify
+            # noise. Accept a replacement only with independent peak support.
+            if edge or low_power > 1.5 * raw[peak]:
+                curvature_trace = np.gradient(np.gradient(residual, dt), dt)
+                derivative = np.abs(np.fft.rfft(curvature_trace * window, n=nfft))
+                alt = int(band[np.argmax(derivative[band])])
+                interior = band[0] + 1 < alt < band[-1] - 1
+                boundary = max(derivative[band[0]], derivative[band[-1]])
+                if (interior and derivative[alt] > 1e-12
+                        and derivative[alt] > 1.03 * boundary
+                        and raw[alt] >= 0.15 * raw[peak]):
+                    spectrum, peak = derivative, alt
+
+            fn_hz = float(frequencies[peak])
+            if 0 < peak < len(spectrum) - 1:
+                a, b, c = np.log(np.maximum(spectrum[peak - 1:peak + 2], 1e-18))
+                curvature = a - 2.0 * b + c
+                if curvature < -1e-12:
+                    shift = float(np.clip(0.5 * (a - c) / curvature, -0.5, 0.5))
+                    fn_hz += shift / (nfft * dt)
+
+    fn_hz = float(np.clip(fn_hz, 2.05, 3.80))
+    return {
+        "est_fill_pct": fill,
+        "target_coaster": coaster,
+        "slosh_fn_hz": fn_hz,
+        "vel_limit": velocity,
+        "acc_limit": acceleration,
+        "jerk_limit": jerk,
+        "shaper": f"ZV@{fn_hz:.2f}Hz",
+        "bank_gain": bank,
     }

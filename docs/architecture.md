@@ -99,3 +99,21 @@ First, **an AST-enforced non-privileged sandbox (`ast_guard.py`) blocks simulato
 Second, **an accumulating physical regression bank (`regression_gate.py`) eliminates catastrophic forgetting**. Whenever rollout telemetry exposes a physical failure family—such as wrist point-cloud height jumps from unmasked parallel fingers, wide-vessel grasp misses exceeding the `7.8 cm` Panda jaw span, or tall vessels colliding with flat supports—`HLCompiler` permanently unlocks the corresponding geometric unit test in `PhysicalRegressionGate`. Every future generation must satisfy `det(R) = +1` SO(3) rotation contracts, `<150 ms` full-suite CPU latency, and every previously unlocked physical invariant before promotion; failed candidates receive exact unit-test diagnostics in an automated compile-test-fix loop.
 
 Third, **execution splits cleanly into a 3-speed neural-to-code hierarchy**. Evolved **Tier-0** Python heuristics (`extract_3d_factors`, `solve_grasp_plan`, `solve_place_plan`) run locally on CPU in `<1 ms` (`0` GPU, `\$0.00` runtime cost) on every hover probe, grasp, and placement. **Tier-1** pure-text CLI orchestration emits one closed-loop command per turn (`grasp_vec #black_bowl | conf=0.92`) with zero runtime images. **Tier-2** sparse multimodal vision (`Vis2CLI`) and outer-loop `HLCompiler` synthesis activate only at `t=0`, on confidence/physical anomalies, or between generations—turning expensive multimodal intelligence into permanent, zero-cost, human-auditable Python control laws.
+
+## 8. Why Heuristic Learning Needs a CLI Shell (`DexWorldShell` vs. Monolithic Pure-HL)
+
+High-DoF dynamic contact tasks—rolling a coin across dorsal knuckles before flipping `180°` to catch it mid-air, spinning an asymmetric stylus `180°` in-hand before inserting its nib into a `2.3 mm`-clearance upright cap bore, or juggling three free balls across two 24-DoF `ShadowHand`s—expose a sharp structural failure mode when Heuristic Learning synthesizes a single monolithic `step_controller(obs, state) -> ctrl` function.
+
+Without a shell boundary, a monolithic policy couples multi-stage physics onto a single global clock (`if t < 0.35 ... elif t < 0.62`). A `25 ms` slip during dorsal transfer or the third juggling catch shifts every downstream phase out of alignment, and any edit to a 400-line imperative function risks silently breaking earlier stages. In our 11-generation zero-hint monolithic `Pure-HL` ablation (`88` compilations from a blank `hold` stub), unseen 20-episode test performance plateaued hard at `15.0%` (`3/20`): `ConnorCoin` froze at `40.0%`, `PenSpin+Cap` overfit its fixed time windows (`100%` train vs. `20.0%` unseen), and 54-DoF `3-Ball Juggle` never completed a single zero-drop episode (`0.0%`).
+
+```mermaid
+flowchart LR
+  P0["Phase-0 Motor Babbling<br/>Robot-Only Self-Probe"] --> DOM["Tactile + Vis2CLI World-DOM<br/>AIRBORNE / IMPACT_SPIKE / STALL"]
+  DOM --> WSH[".wsh Multi-Step CLI Pipeline<br/>sweep && vis2cli && pop && intercept"]
+  WSH -->|"EXIT_OK resets local cmd_t=0"| WSH
+  WSH -->|"TRAP:* triggers on_trap + 1-frame Vis2CLI"| DOM
+  WSH -->|"UNIX CLI stdout/stderr transcript"| HL["Outer-Loop WorldShell-HL<br/>Grows Modular CLI_VERBS"]
+  HL -->|"DexShellASTGuard (>=2 modular verbs)"| WSH
+```
+
+`DexWorldShellRuntime` (`worldshell/hl/dex_worldshell.py`) resolves both drift and credit assignment by forcing `WorldShell-HL` (`DexShellASTGuard`) to grow modular, parameterized `CLI_VERBS` orchestrated by an explicit `.wsh` command pipeline. Each CLI verb runs on a local command clock (`dom["cmd_elapsed_s"] = 0.0` at entry) and terminates on physical `World-DOM` events (`EXIT_OK` upon tactile transfer or impact spike, `TRAP:<REASON>` with `--on_trap` recovery and sparse `vis2cli` recalibration). When an episode fails, the UNIX-style CLI transcript pinpoints the exact failing command and duration so `gpt-6.3-astra` refactors one verb without destabilizing upstream skills. Under identical zero-hint constraints and unseen seeds, 6-generation `WorldShell-HL` grew `78` CLI verbs and tripled unseen success to `45.0%` (`9/20`)—achieving `100.0%` (`5/5`) on `ConnorCoin`, `80.0%` (`4/5`) on `PenSpin+Cap`, and breaking through to `50.0%` zero-drop 54-DoF 3-ball cascade juggling on training rollouts.

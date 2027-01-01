@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""hl_compiler.py - WorldShell-HL Outer-Loop Heuristic Evolution Compiler powered by `gpt-6.3-astra`.
+"""hl_compiler.py - WorldShell-HL Outer-Loop 5-Pillar Heuristic Evolution Compiler powered by `gpt-6.3-astra`.
 
-Implements the Heuristic Learning (`Learning Beyond Gradients`) outer loop for non-privileged Embodied AI:
-  Rollout Failure Traces -> Root-Cause Diagnosis -> Pure-Python Heuristic Synthesis ->
-  AST Non-Privileged Linter + Physical Regression Unit-Test Gate -> Promoted `gen_{k+1}.py`!
+Implements Heuristic Learning (`Learning Beyond Gradients`) across 5 Embodied Physical Pillars:
+  Rollout Failure Traces -> Root-Cause Diagnosis -> Pure-Python 5-Function Heuristic Synthesis ->
+  AST Non-Privileged Linter + 7-Gate Physical Regression Suite -> Promoted `gen_{k+1}.py`!
 """
 import base64
 import difflib
@@ -22,6 +22,8 @@ try:
     from .regression_gate import (
         PhysicalRegressionGate,
         make_adjacent_clutter_isolation_test,
+        make_articulated_vertical_jaw_hook_test,
+        make_continuum_90pct_antislosh_fft_test,
         make_hollow_bowl_vs_solid_box_test,
         make_place_clearance_and_slot_test,
         make_rim_held_place_centering_test,
@@ -31,6 +33,8 @@ except ImportError:
     from regression_gate import (
         PhysicalRegressionGate,
         make_adjacent_clutter_isolation_test,
+        make_articulated_vertical_jaw_hook_test,
+        make_continuum_90pct_antislosh_fft_test,
         make_hollow_bowl_vs_solid_box_test,
         make_place_clearance_and_slot_test,
         make_rim_held_place_centering_test,
@@ -38,14 +42,13 @@ except ImportError:
     )
 
 
-# Standard OpenAI GPT-6.3 Astra token pricing estimate ($2.50/1M input, $0.25/1M cached, $10.00/1M output)
 _PRICE_IN = 2.50 / 1_000_000.0
 _PRICE_CACHED = 0.25 / 1_000_000.0
 _PRICE_OUT = 10.00 / 1_000_000.0
 
 
 class AstraClientPool:
-    """Multi-key failover OpenAI `gpt-6.3-astra` client supporting both pure-text and sparse vision calls."""
+    """Multi-key failover OpenAI `gpt-6.3-astra` client supporting pure-text, sparse vision, and HL compilation."""
 
     def __init__(self, model: str = "gpt-6.3-astra", key_json_path: Optional[str] = None) -> None:
         self.model = model
@@ -164,33 +167,45 @@ class AstraClientPool:
 
 
 HL_EVOLUTION_SYSTEM_PROMPT = """You are the `WorldShell-HL` Outer-Loop Heuristic Learning Systems Engineer (`Learning Beyond Gradients`).
-Instead of updating neural weights via gradient descent, you evolve a pure-Python 3D geometric & physical control heuristics library (`evolved_heuristics.py`) by diagnosing real robot failure traces!
+Instead of updating neural weights via gradient descent, you evolve a pure-Python 5-function 3D geometric, articulated & continuum dynamics library (`evolved_heuristics.py`) by diagnosing real robot failure traces!
 
-STRICT NON-PRIVILEGED & ANTI-OVERFIT RULES (enforced by static AST linter & unit-test regression gate):
-1. ALLOWED IMPORTS ONLY: `import math`, `import numpy as np`, `from typing import Any, Dict, List, Optional, Tuple` (optional `scipy`). NEVER import `os`, `sys`, `subprocess`, `mujoco`, `robosuite`, `open`, `eval`, `exec`, `getattr`, or access any dunder `__...__` or simulator `.sim`, `.qpos`, `.body_xpos`.
-2. ZERO PER-TASK PROPER-NOUN CHEATING: NEVER branch on object names like `"moka"`, `"soup"`, `"tomato"`, `"cream_cheese"`, `"butter"`, `"pudding"`, `"akita"`. You may ONLY inspect generic 3D geometry (`pts_world`, `extent`, `z_bot`, `z_top`, `cavity_drop_m`, `held_dz_base`), robot proprioception (`ee_pos`, `ee_rot`, `default_top_rot`), and generic structural roles/classes (`role` in `{"object","container","handle","button","switch","knob"}`, `cli_class` in `{"compact_solid","rimmed_hollow","handled_vessel","deep_receptacle","flat_support","enclosed_cavity"}`).
-3. EXACT 3-FUNCTION CONTRACT REQUIRED:
-   - `def extract_3d_factors(pts_world: np.ndarray, ee_pos: np.ndarray, ee_rot: np.ndarray, role: str) -> Dict[str, Any]:`
-     Input `pts_world` is `(N, 3)` 3D points from overhead/wrist or global RGB-D.
-     Key physical insights to consider when failures show height jumps or wide-vessel misses:
-     * In an eye-in-hand wrist camera, `fwd_tcp = ee_rot[:, 2]` points from the wrist through the fingertips toward the scene; the robot's own parallel fingers/knuckles sit at `np.dot(p - ee_pos, fwd_tcp) < 0.024` within `0.13m` of `ee_pos`! Filtering those out prevents mid-air `z_top` pollution!
-     * Cluttered tabletop cluster isolation: an overhead wrist crop (`norm(ee_pos[:2] - median_xy) <= 0.10m`) can include part of an adjacent taller carton/can `~6..9cm` away across a `>2.4cm` 3D gap (`sqrt(dx^2 + dy^2 + (1.5*dz)^2) > 0.026m`), inflating `extent > 0.12m`, shifting XY into the empty gap, and creating false `cavity_drop_m`! Clustering points in 3D `(x, y, 1.5*z)` (e.g. single-linkage / BFS components with radius `~0.026m`) and selecting the substantive component (`>=8` pts) closest in XY to `ee_pos[:2]` when hovering overhead (while keeping a continuous `10cm` circular bowl wall+floor intact as one connected 3D component!) cleanly rejects adjacent distractors!
-     * Compare outer-annulus elevation (`0.58*r_max <= r <= 0.98*r_max`, e.g. 80th percentile Z) minus inner-core elevation (`r <= 0.38*r_max`, e.g. 30th percentile Z) to measure `cavity_drop_m`! True hollow open-top vessels (`cavity_drop_m >= 0.016` and `min_xy > 0.055`) cannot be spanned across their center when wide (`>0.075m` max Panda jaw span) and require pinching a high-Z outer `.rim` wall point (`rim_point`, `rim_radial_xy`), whereas flat solid boxes/books (`cavity_drop_m < 0.014`) have NO hollow rim wall and must grasp `.center`!
-     * Return dict containing at least: `"pos"`, `"extent"`, `"z_bot"`, `"z_top"`, `"cavity_drop_m"`, `"is_hollow"`, `"span_fit"` (`"rim_required"` or `"direct"`), `"rim_point"`, `"rim_radial_xy"`, `"minor_axis_xy"`.
-   - `def solve_grasp_plan(entity: Dict[str, Any], ee_pos: np.ndarray, default_top_rot: np.ndarray) -> Dict[str, Any]:`
-     * Note on overhead RGB-D Z depth: an overhead depth camera mostly sees the upper surface (`z_top`), so `median(pts[:, 2])` sits right at the top lid! Descending ~`0.018..0.024m` below `z_top` (clamped `>= z_bot + 0.010m`) ensures parallel fingertips bite the object's vertical sidewalls rather than skimming the top surface!
-     * Note on Franka Panda gripper frame: in `default_top_rot`, column 1 (`default_top_rot[:, 1]`) is the parallel-jaw finger-opening axis in world coordinates! Rotating around world `+Z` by `dyaw` (`Rz(dyaw) @ default_top_rot`) rotates the finger-opening XY direction by `dyaw`. Wrapping `dyaw = ((theta_desired - theta_0 + pi/2) % pi) - pi/2` aligns the finger-opening axis with `desired_open_xy` (radial direction across the thin rim wall for hollow vessels, or `minor_axis_xy` across narrow width for solid objects!) within `[-90, +90]` deg!
-     * Return dict: `{"site_used": "rim"|"center", "pre_jaw_m": float, "pre_pos": np.ndarray(3,), "grasp_pos": np.ndarray(3,), "lift_pos": np.ndarray(3,), "rot_mat": np.ndarray(3,3)}`.
-   - `def solve_place_plan(dest: Dict[str, Any], held_entity: Optional[Dict[str, Any]], ee_pos: np.ndarray, ee_rot: np.ndarray, default_top_rot: np.ndarray, depth_pts: Optional[np.ndarray] = None) -> Dict[str, Any]:`
-     * Consider `held_dz_base = float((held_entity or {}).get("held_dz_base", 0.025))` (how high TCP is above the held object's physical bottom!): on a `flat_support` (`dest["z_top"]` is the support surface), dropping lower than `dest["z_top"] + held_dz_base + 0.015` slams the held object's base into the surface (`[TRAP_BLOCKED]`), whereas on a `deep_receptacle` (`dest["z_top"]` is already the upper rim `~12cm` above `dest["z_bot"]`), `max(dest["z_bot"] + held_dz_base + 0.025, dest["z_top"] + 0.015)` releases right at the receptacle mouth!
-     * Rim-held off-center COM compensation: when an object was grasped by its `.rim`, `held_entity` carries `"held_grasp_dxy"` (`tcp_grasp[:2] - obj_center[:2]`, e.g. `[-0.046, 0.0]`) and `"held_grasp_rot"` (`3x3` `R_grasp`)! Because the object's center of mass hangs at `-d_world[:2]` from TCP (where `d_world = (rot_mat @ R_grasp.T) @ [dxy[0], dxy[1], 0.0]`), commanding `drop_pos[:2] = target_xy + d_world[:2]` places the **object's center of mass** directly onto `target_xy` instead of dropping a rim-held bowl/mug `4.6cm` off-center onto the plate edge!
-     * When `depth_pts` `(M, 3)` inside a container is provided, dividing interior points (`<= 0.045m` from `dest["pos"][:2]`) into 4 XY quadrants around `dest["pos"][:2]` and shifting gently (`<= 0.028m` max shift so items never hit the rim wall!) toward the quadrant with the lowest 75th-percentile Z avoids bouncing off an already-placed first item!
-     * For `cli_class == "enclosed_cavity"`, set `"approach": "front"` so the arm inserts horizontally instead of hitting the upper cabinet ceiling!
-     * Return dict: `{"site_used": str, "approach": "top"|"front", "pre_pos": np.ndarray(3,), "drop_pos": np.ndarray(3,), "rot_mat": np.ndarray(3,3)}`.
+STRICT NON-PRIVILEGED & ANTI-OVERFIT RULES (enforced by static AST linter & 7-gate regression suite):
+1. ALLOWED IMPORTS ONLY: `import math`, `import numpy as np`, `from typing import Any, Dict, List, Optional, Tuple` (optional `from scipy.spatial.transform import Rotation`). NEVER import `os`, `sys`, `subprocess`, `mujoco`, `robosuite`, `open`, `eval`, `exec`, `getattr`, or access any dunder `__...__` or simulator `.sim`, `.qpos`, `.body_xpos`.
+2. ZERO PER-TASK PROPER-NOUN CHEATING: NEVER branch on object names like `"moka"`, `"soup"`, `"tomato"`, `"cream_cheese"`, `"butter"`, `"pudding"`, `"akita"`, `"ramekin"`. Inspect ONLY generic 3D geometry, 500 Hz wrist F/T arrays, proprioception, and structural roles/classes (`role` in `{"object","container","handle","button","switch","knob"}`, `cli_class` in `{"compact_solid","rimmed_hollow","handled_vessel","deep_receptacle","flat_support","enclosed_cavity"}`).
+3. EXACT 5-FUNCTION CONTRACT REQUIRED:
+   (1) `def extract_3d_factors(pts_world: np.ndarray, ee_pos: np.ndarray, ee_rot: np.ndarray, role: str) -> Dict[str, Any]:`
+       - Mask self-gripper fingers in TCP frame: `fwd_tcp = ee_rot[:, 2]`; points with `norm(p - ee_pos) < 0.13` and `dot(p - ee_pos, fwd_tcp) < 0.024` are the robot's own knuckles!
+       - Cluttered tabletop cluster isolation: when hovering overhead (`norm(ee_pos[:2] - median_xy) <= 0.10`), cluster foreground points in anisotropic 3D `(x, y, 1.5*z)` with radius `~0.026m` and pick the substantive component (`>=8` pts) closest in XY to `ee_pos[:2]` (preserving concentric nested floor/wall components of wide hollow bowls!).
+       - Distinguish true hollow open-top vessels (`cavity_drop_m = p80(z_outer) - p30(z_core) >= 0.016`, `min_xy > 0.055`, WITHOUT a populated high interior solid lid!) from flat solid boxes (`solid_lid` veto when interior core upper percentile is near `wall_z`).
+       - Return dict with at least: `"pos"`, `"extent"`, `"z_bot"`, `"z_top"`, `"cavity_drop_m"`, `"is_hollow"`, `"span_fit"` (`"rim_required"` or `"direct"`), `"rim_point"`, `"rim_radial_xy"`, `"minor_axis_xy"`, `"masked_point_count"`.
+   (2) `def solve_grasp_plan(entity: Dict[str, Any], ee_pos: np.ndarray, default_top_rot: np.ndarray) -> Dict[str, Any]:`
+       - Wide hollow vessels (`is_hollow` and `max_xy > 0.075` -> exceeds `0.078m` Panda jaw): pinch peripheral `.rim` wall (`pre_jaw_m ~ 0.044`, `bite_depth ~ 0.018`), aligning Panda jaw-opening axis `rot_mat[:2, 1]` radially across the wall!
+       - Solid objects: grasp `.center` (`bite_depth ~ 0.022` below `z_top`, clamped `>= z_bot + 0.010`), aligning `rot_mat[:2, 1]` with `minor_axis_xy` via minimal `[-pi/2, +pi/2]` Z-yaw `Rz(dyaw) @ default_top_rot`.
+       - Return: `{"site_used": "rim"|"center", "pre_jaw_m": float, "pre_pos": ndarray(3,), "grasp_pos": ndarray(3,), "lift_pos": ndarray(3,), "rot_mat": ndarray(3,3)}`.
+   (3) `def solve_place_plan(dest: Dict[str, Any], held_entity: Optional[Dict[str, Any]], ee_pos: np.ndarray, ee_rot: np.ndarray, default_top_rot: np.ndarray, depth_pts: Optional[np.ndarray] = None) -> Dict[str, Any]:`
+       - Base clearance: use `held_dz_base = float((held_entity or {}).get("held_dz_base", 0.025))` (`drop_z = z_top + held_dz_base + 0.015` on `flat_support`; `max(z_bot + held_dz_base + 0.025, z_top + 0.015)` on `deep_receptacle`).
+       - Multi-item `.free_slot`: when `depth_pts` inside a non-flat receptacle has `>=4` interior points (`r <= 0.045m`), shift `target_xy` gently (`<= 0.028m`) toward the 4-quadrant valley with lowest 75th-percentile Z.
+       - Rim-held off-center COM compensation: if `held_entity` has `"held_grasp_dxy"` (`tcp_grasp[:2] - obj_center[:2]`) and `"held_grasp_rot"` (`R_g`), transform `tcp_offset = ((rot_mat @ R_g.T) @ [dxy[0], dxy[1], 0.0])[:2]` and set `drop_xy = target_xy + tcp_offset` so the vessel's center of mass lands dead-center on `target_xy`!
+       - Set `"approach": "front"` ONLY for `"enclosed_cavity"` (roofed microwave/shelf), and `"top"` for `"flat_support"` and `"deep_receptacle"` (including open-top pulled-out drawer trays).
+       - Return: `{"site_used": str, "approach": "top"|"front", "pre_pos": ndarray(3,), "drop_pos": ndarray(3,), "rot_mat": ndarray(3,3)}`.
+   (4) `def solve_articulation_plan(entity: Dict[str, Any], action_dir: np.ndarray, dist_m: float, ee_pos: np.ndarray, default_top_rot: np.ndarray) -> Dict[str, Any]:`
+       - Plans gripping and pulling horizontal cabinet/drawer handles!
+       - Let horizontal pull unit vector be `d_xy = normalize([action_dir[0], action_dir[1], 0.0])`, so inward direction facing into the cabinet handle is `inward = -d_xy`.
+       - Build proper SO(3) `rot_mat` (`det=+1`) whose tool forward axis `z_ax = rot_mat[:, 2]` points along `inward` pitched ~`15 deg` downward (`cos(15deg)*inward - sin(15deg)*[0,0,1]`), AND whose parallel finger-opening axis `y_ax = rot_mat[:, 1]` is **VERTICAL** (`|rot_mat[2, 1]| >= 0.85`, i.e. `y_base = normalize(up - dot(up, z_ax)*z_ax)`, picking sign `±1` closest to `default_top_rot`, `x_ax = cross(y_ax, z_ax)`) so one jaw clamps OVER the horizontal handle bar and one jaw clamps UNDER it (clearing upper handles on recessed middle/bottom drawers)!
+       - Use `pre_jaw_m ~ 0.068`, `pre_pos = pos - z_ax * 0.12`, `engage_pos = pos + z_ax * 0.014`, `pull_end_pos = engage_pos + normalize(action_dir) * float(dist_m)`.
+       - Return: `{"pre_jaw_m": float, "pre_pos": ndarray(3,), "engage_pos": ndarray(3,), "pull_end_pos": ndarray(3,), "rot_mat": ndarray(3,3)}`.
+   (5) `def solve_continuum_transport(fz_trace: np.ndarray, ty_trace: np.ndarray, tare_fz: float, dt_s: float, dist_m: float) -> Dict[str, Any]:`
+       - Non-privileged 500 Hz wrist F/T system identification & anti-slosh trajectory synthesis for visually identical opaque liquid cups!
+       - Estimate payload mass `mass_kg = abs(mean(fz_trace[len(fz_trace)//3:]) - tare_fz) / 9.81`:
+         * `mass_kg >= 0.500` -> `est_fill_pct = 90`, `target_coaster = "coaster_high"` (`9.5 deg` spill margin -> strict `vel_limit ~ 0.34`, `acc_limit ~ 0.68`, `jerk_limit ~ 5.5`, `bank_gain ~ 0.90`).
+         * `0.375 <= mass_kg < 0.500` -> `est_fill_pct = 75`, `target_coaster = "coaster_mid"` (`vel_limit ~ 0.38`, `acc_limit ~ 0.85`, `jerk_limit ~ 7.0`, `bank_gain ~ 0.85`).
+         * `mass_kg < 0.375` -> `est_fill_pct = 50`, `target_coaster = "coaster_low"` (`vel_limit ~ 0.42`, `acc_limit ~ 1.15`, `jerk_limit ~ 9.0`, `bank_gain ~ 0.70`).
+       - Estimate natural slosh resonance frequency `fn_hz` in `[2.05, 3.80]` Hz via zero-padded rFFT (`n=16384`) of Hann-windowed `ty_trace` (or its second derivative `np.gradient(np.gradient(ty_trace, dt_s), dt_s)`), formatting Zero-Vibration shaper `"shaper": f"ZV@{fn_hz:.2f}Hz"`.
+       - Return: `{"est_fill_pct": int, "target_coaster": str, "slosh_fn_hz": float, "vel_limit": float, "acc_limit": float, "jerk_limit": float, "shaper": str, "bank_gain": float}`.
 
-CODE STYLE: Keep your Python implementation clean, vectorized, and concise (~180-320 lines total; avoid wrapping simple expressions across 5 lines).
+CODE STYLE: Keep your Python implementation clean, vectorized, and concise (~240-360 lines total).
 OUTPUT FORMAT:
-Return brief 3-bullet root-cause engineering notes followed by ONE ```python ... ``` code block containing the COMPLETE updated module!
+Return brief root-cause engineering notes followed by ONE ```python ... ``` code block containing the COMPLETE 5-function module!
 """
 
 
@@ -205,37 +220,47 @@ def _extract_python_code(text: str) -> str:
 
 
 class HLCompiler:
-    """Autonomous Heuristic Learning Compiler: evolves pure-Python heuristics from rollout failure traces."""
+    """Autonomous Heuristic Learning Compiler: evolves 5-pillar pure-Python heuristics from rollout failure traces."""
 
     def __init__(self, astra: AstraClientPool, gate: Optional[PhysicalRegressionGate] = None) -> None:
         self.astra = astra
         self.gate = gate or PhysicalRegressionGate()
 
     def auto_unlock_regressions_from_traces(self, traces: List[Dict[str, Any]]) -> List[str]:
-        """Lock physical regression unit tests corresponding to observed rollout failure modes."""
+        """Dynamically lock physical regression unit tests corresponding to observed rollout failure modes."""
         unlocked: List[str] = []
         blob = json.dumps(traces, ensure_ascii=False).lower()
         if any(k in blob for k in ("trap_grasp_miss", "closed_span=0.00", "bowl", "mug", "wrist")):
             self.gate.unlock_regression_test("self_gripper_finger_mask", make_self_gripper_mask_test())
             self.gate.unlock_regression_test("hollow_rim_vs_solid_center", make_hollow_bowl_vs_solid_box_test())
             unlocked.extend(["self_gripper_finger_mask", "hollow_rim_vs_solid_center"])
-        if any(k in blob for k in ("trap_blocked", "carry", "basket", "plate", "stove", "still on", "missed", "outside")):
+        if any(k in blob for k in ("trap_blocked", "carry", "basket", "plate", "drawer", "missed", "outside")):
             self.gate.unlock_regression_test("tall_base_clearance_and_free_slot", make_place_clearance_and_slot_test())
             unlocked.append("tall_base_clearance_and_free_slot")
         if any(
-            (not tr.get("success")) and ("site=rim" in " ".join(tr.get("transcript", [])))
+            (not tr.get("success")) and any(w in json.dumps(tr).lower() for w in ("bowl", "mug", "site=rim"))
             for tr in traces
         ):
             self.gate.unlock_regression_test("rim_held_com_centering", make_rim_held_place_centering_test())
             unlocked.append("rim_held_com_centering")
         if any(
-            max(pe.get("extracted_extent", [0.0, 0.0])[0], pe.get("extracted_extent", [0.0, 0.0])[1]) > 0.12
-            and pe.get("cli_class") == "compact_solid"
+            (not tr.get("success")) and tr.get("suite") in ("libero_object", "libero_10")
             for tr in traces
-            for pe in tr.get("probed_entities_3d", [])
         ):
             self.gate.unlock_regression_test("adjacent_clutter_isolation", make_adjacent_clutter_isolation_test())
             unlocked.append("adjacent_clutter_isolation")
+        if any(
+            (not tr.get("success")) and ("drawer" in str(tr.get("task", "")).lower() or "pull_vec" in blob)
+            for tr in traces
+        ):
+            self.gate.unlock_regression_test("articulated_vertical_jaw_hook", make_articulated_vertical_jaw_hook_test())
+            unlocked.append("articulated_vertical_jaw_hook")
+        if any(
+            (not tr.get("success")) and tr.get("suite") == "continuum_liquid_slosh"
+            for tr in traces
+        ):
+            self.gate.unlock_regression_test("continuum_90pct_antislosh_fft", make_continuum_90pct_antislosh_fft_test())
+            unlocked.append("continuum_90pct_antislosh_fft")
         return unlocked
 
     def evolve_next_generation(
@@ -248,29 +273,30 @@ class HLCompiler:
         t0 = time.perf_counter()
         unlocked = self.auto_unlock_regressions_from_traces(episode_traces)
 
-        # Summarize failed & passed episodes compactly for the HL Coding Architect
         trace_summaries = []
         for tr in episode_traces:
             trace_summaries.append(
                 {
+                    "pillar": tr.get("pillar"),
+                    "suite": tr.get("suite"),
                     "task": tr.get("task"),
                     "success": tr.get("success"),
                     "total_traps": tr.get("total_traps"),
-                    "probed_entities_3d": tr.get("probed_entities_3d", [])[:4],
-                    "transcript": tr.get("transcript", [])[:10],
-                    "visual_diagnoses": tr.get("visual_diagnoses", [])[:3],
+                    "probed_entities_3d": tr.get("probed_entities_3d", [])[:3],
+                    "transcript": tr.get("transcript", [])[:8],
+                    "visual_diagnoses": tr.get("visual_diagnoses", [])[:2],
                 }
             )
 
         user_prompt = (
             f"=== CURRENT HEURISTICS MODULE (Generation {gen_idx}) ===\n"
             f"```python\n{current_code}\n```\n\n"
-            f"=== ROLLOUT TELEMETRY & FAILURE TRACES FROM GENERATION {gen_idx} ===\n"
+            f"=== 5-PILLAR ROLLOUT TELEMETRY & FAILURE TRACES FROM GENERATION {gen_idx} ===\n"
             f"{json.dumps(trace_summaries, indent=2, ensure_ascii=False)}\n\n"
             f"Active Locked Regression Unit Tests that Generation {gen_idx + 1} MUST pass: "
             f"{[name for name, _ in self.gate.locked_regression_tests]}\n\n"
-            f"Diagnose every physical failure in Generation {gen_idx} and synthesize the complete, upgraded "
-            f"Generation {gen_idx + 1} Python heuristics module!"
+            f"Diagnose every physical failure across all 5 pillars in Generation {gen_idx} and synthesize the complete, "
+            f"upgraded Generation {gen_idx + 1} Python heuristics module implementing all 5 contract functions!"
         )
 
         messages: List[Dict[str, Any]] = [
@@ -294,7 +320,7 @@ class HLCompiler:
             cand_code = _extract_python_code(reply)
             notes_part = reply.split("```")[0].strip()
             if notes_part:
-                engineering_notes = notes_part[:800]
+                engineering_notes = notes_part[:1000]
 
             ok_gate, gate_errs, gate_meta = self.gate.verify_candidate(cand_code)
             attempts_log.append(
@@ -302,6 +328,7 @@ class HLCompiler:
                     "attempt": attempt,
                     "ok": ok_gate,
                     "latency_ms": ms,
+                    "suite_cpu_ms": gate_meta.get("elapsed_ms", 0.0),
                     "errors": gate_errs,
                     "passed_regressions": gate_meta.get("passed_regressions", []),
                 }
@@ -311,15 +338,14 @@ class HLCompiler:
                 passed = True
                 break
 
-            # Feed exact AST linter / regression unit-test failure back to Coding Agent (compile-test-fix loop!)
             messages.append({"role": "assistant", "content": reply})
             messages.append(
                 {
                     "role": "user",
                     "content": (
-                        "Your candidate module failed automated verification:\n"
+                        "Your candidate module failed automated AST / physical regression verification:\n"
                         + "\n".join(f"- {e}" for e in gate_errs)
-                        + "\n\nFix ALL reported AST / contract / regression errors and output the complete corrected ```python ... ``` module."
+                        + "\n\nFix ALL reported errors and output the complete corrected ```python ... ``` module."
                     ),
                 }
             )

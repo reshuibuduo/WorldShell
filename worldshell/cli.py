@@ -282,14 +282,16 @@ def cmd_hl_evolve(args: argparse.Namespace) -> int:
         "MUJOCO_GL": os.environ.get("MUJOCO_GL", default_gl),
         "PYTHONPATH": f"{REPO_ROOT}:{REPO_ROOT/'worldshell/core'}:{REPO_ROOT/'worldshell/hal'}:{REPO_ROOT/'worldshell/hl'}",
     }
+    script_rel = "scripts/run_ws_hl_flagship_showcase.py" if args.showcase else "scripts/run_ws_hl_evolution.py"
     cmd = [
         py,
-        str(REPO_ROOT / "scripts/run_ws_hl_evolution.py"),
+        str(REPO_ROOT / script_rel),
         "--generations", str(args.generations),
-        "--seeds", str(args.seeds),
         "--model", args.model,
         "--out_dir", str(out_dir),
     ]
+    if not args.showcase:
+        cmd.extend(["--seeds", str(args.seeds)])
     print(f"[worldshell hl-evolve] running {' '.join(cmd)}")
     return subprocess.call(cmd, env=env)
 
@@ -400,6 +402,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hl = sub.add_parser("hl-evolve", help="Run WorldShell-HL autonomous Heuristic Learning evolution (`Gen 0 -> Gen K`)")
     p_hl.add_argument("--generations", type=int, default=2, help="Number of outer-loop HL evolution steps after Gen 0")
     p_hl.add_argument("--seeds", type=int, default=2, help="Official init_state seeds per task")
+    p_hl.add_argument("--showcase", action="store_true", help="Run full 5-Pillar Death-Trap Gauntlet + 25-Ep Zero-Shot Final Test")
     p_hl.add_argument("--model", default="gpt-6.3-astra", help="Frontier Coding/Vis2CLI model (e.g. gpt-6.3-astra)")
     p_hl.add_argument("--out", default=str(REPO_ROOT / "results/hl_evolution"))
     p_hl.add_argument("--workspace", default=str(REPO_ROOT / "third_party"))

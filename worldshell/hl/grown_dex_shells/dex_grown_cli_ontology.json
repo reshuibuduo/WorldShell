@@ -1,0 +1,1347 @@
+[
+  {
+    "verb": "hold",
+    "origin_arena": "seed_gen0",
+    "generation": 0,
+    "flags": [
+      "--duration"
+    ],
+    "doc": "Hold measured posture"
+  },
+  {
+    "verb": "vis2cli",
+    "origin_arena": "builtin",
+    "generation": 0,
+    "flags": [
+      "--tag"
+    ],
+    "doc": "Sparse 1-frame RGB-D World-DOM refresh"
+  },
+  {
+    "verb": "seat",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 1,
+    "flags": [
+      "--duration"
+    ],
+    "doc": "Establish the supporting cradle while preserving arm pose."
+  },
+  {
+    "verb": "engage",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--preload",
+      "--on_trap",
+      "--duration",
+      "--preload",
+      "--on_trap",
+      "--duration",
+      "--preload",
+      "--on_trap"
+    ],
+    "doc": "Establish upper-layer purchase without moving the wrist."
+  },
+  {
+    "verb": "sweep",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--gain",
+      "--on_trap",
+      "--duration",
+      "--gain",
+      "--on_trap",
+      "--duration",
+      "--gain",
+      "--on_trap"
+    ],
+    "doc": "Execute a controlled three-digit tangential power stroke."
+  },
+  {
+    "verb": "assess",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--duration"
+    ],
+    "doc": "Convert a sparse RGB-D refresh into the next stroke gain."
+  },
+  {
+    "verb": "retract",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--on_trap",
+      "--duration",
+      "--on_trap"
+    ],
+    "doc": "Release normal pressure before resetting the driving digits."
+  },
+  {
+    "verb": "stabilize",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 1,
+    "flags": [],
+    "doc": "Recovery: stop tangential motion and restore a shallow cradle."
+  },
+  {
+    "verb": "settle",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 1,
+    "flags": [
+      "--duration"
+    ],
+    "doc": "Maintain the achieved configuration without another stroke."
+  },
+  {
+    "verb": "settle",
+    "origin_arena": "connor_coin_knuckle_catch",
+    "generation": 1,
+    "flags": [
+      "--duration"
+    ],
+    "doc": "Establish the horizontal dorsal support and contact baseline."
+  },
+  {
+    "verb": "sweep",
+    "origin_arena": "connor_coin_knuckle_catch",
+    "generation": 1,
+    "flags": [
+      "--distance",
+      "--duration",
+      "--stroke",
+      "--stroke_time",
+      "--pause"
+    ],
+    "doc": "Transport the coin laterally, then slide the knuckles underneath it."
+  },
+  {
+    "verb": "pop",
+    "origin_arena": "connor_coin_knuckle_catch",
+    "generation": 1,
+    "flags": [
+      "--speed",
+      "--rise",
+      "--ramp",
+      "--withdraw"
+    ],
+    "doc": "Accelerate the support upward and withdraw it at release velocity."
+  },
+  {
+    "verb": "invert",
+    "origin_arena": "connor_coin_knuckle_catch",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--depth"
+    ],
+    "doc": "Clear the launch surface, rotate palm-up and establish catch alignment."
+  },
+  {
+    "verb": "intercept",
+    "origin_arena": "connor_coin_knuckle_catch",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--lead",
+      "--depth",
+      "--on_trap"
+    ],
+    "doc": "Translate the upturned palm underneath the predicted landing point."
+  },
+  {
+    "verb": "retain",
+    "origin_arena": "connor_coin_knuckle_catch",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--curl",
+      "--on_trap"
+    ],
+    "doc": "Yield on impact, then maintain a partially closed receiving bowl."
+  },
+  {
+    "verb": "recapture",
+    "origin_arena": "connor_coin_knuckle_catch",
+    "generation": 1,
+    "flags": [],
+    "doc": "Reopen slightly and lower the palm for a late or bouncing arrival."
+  },
+  {
+    "verb": "range_incoming",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 1,
+    "flags": [
+      "--sample",
+      "--timeout"
+    ],
+    "doc": "Maintain both initially loaded palms while estimating the"
+  },
+  {
+    "verb": "drive",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 1,
+    "flags": [
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "Accelerate one occupied palm upward and toward the opposite hand."
+  },
+  {
+    "verb": "recover",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 1,
+    "flags": [
+      "--hand",
+      "--vision",
+      "--early",
+      "--late",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--early",
+      "--late",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--minimum",
+      "--timeout",
+      "--hand",
+      "--vision",
+      "--minimum",
+      "--timeout"
+    ],
+    "doc": "Retract the throwing palm and prepare the next receiving palm."
+  },
+  {
+    "verb": "settle",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 1,
+    "flags": [],
+    "doc": "Bounded tactile recovery for a stalled or unloaded stroke."
+  },
+  {
+    "verb": "cradle",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--timeout"
+    ],
+    "doc": "Maintain final receiving postures without another launch."
+  },
+  {
+    "verb": "enclose",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--strength",
+      "--timeout"
+    ],
+    "doc": "Distal hook, proximal enclosure, then thumb opposition."
+  },
+  {
+    "verb": "spin",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 1,
+    "flags": [
+      "--angle",
+      "--duration",
+      "--lift",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "Roll the captured transverse pen with pitch held near zero."
+  },
+  {
+    "verb": "recage",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 1,
+    "flags": [],
+    "doc": "Briefly reinforce containment after a sustained tactile loss."
+  },
+  {
+    "verb": "orient",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--timeout"
+    ],
+    "doc": "Use gold-to-red axial geometry to command nib-down attitude."
+  },
+  {
+    "verb": "register",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--clearance",
+      "--timeout"
+    ],
+    "doc": "Align the measured gold tip above the seed-specific collar."
+  },
+  {
+    "verb": "insert",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 1,
+    "flags": [
+      "--duration",
+      "--depth",
+      "--timeout"
+    ],
+    "doc": "Correct residual XY error before a controlled axial descent."
+  },
+  {
+    "verb": "maintain",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 1,
+    "flags": [
+      "--duration"
+    ],
+    "doc": "Preserve final positioning and grip through episode termination."
+  },
+  {
+    "verb": "separate",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 2,
+    "flags": [
+      "--hand",
+      "--distance",
+      "--duration",
+      "--sample",
+      "--support",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "--hand       initially loaded throwing palm"
+  },
+  {
+    "verb": "drive",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 2,
+    "flags": [
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--extra_y",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--extra_y",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--extra_y",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--extra_y",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--wait",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "--hand       occupied throwing hand"
+  },
+  {
+    "verb": "intercept",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 2,
+    "flags": [
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--sample",
+      "--minimum",
+      "--late",
+      "--maximum",
+      "--timeout"
+    ],
+    "doc": "--hand       hand that completed the preceding stroke"
+  },
+  {
+    "verb": "absorb",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 2,
+    "flags": [],
+    "doc": "--duration   maximum tactile recovery interval"
+  },
+  {
+    "verb": "cradle",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 2,
+    "flags": [
+      "--duration",
+      "--timeout"
+    ],
+    "doc": "Preserve both receiving bowls through episode termination."
+  },
+  {
+    "verb": "enclose",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 2,
+    "flags": [
+      "--duration",
+      "--strength",
+      "--timeout"
+    ],
+    "doc": "Create the parent's distal hook and opposed power cage."
+  },
+  {
+    "verb": "spin",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 2,
+    "flags": [
+      "--angle",
+      "--duration",
+      "--lift",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "Record the closed-hand geometry, then execute the proven roll."
+  },
+  {
+    "verb": "recage",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 2,
+    "flags": [],
+    "doc": "Reinforce opposition and resume the interrupted roll."
+  },
+  {
+    "verb": "orient",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 2,
+    "flags": [
+      "--duration",
+      "--clearance",
+      "--timeout"
+    ],
+    "doc": "Reconstruct post-spin geometry and orient the captured nib."
+  },
+  {
+    "verb": "register",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 2,
+    "flags": [
+      "--duration",
+      "--clearance",
+      "--timeout"
+    ],
+    "doc": "Register the rigidly propagated nib over the green collar."
+  },
+  {
+    "verb": "insert",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 2,
+    "flags": [
+      "--duration",
+      "--depth",
+      "--timeout"
+    ],
+    "doc": "Apply fresh residual registration and descend into the bore."
+  },
+  {
+    "verb": "maintain",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 2,
+    "flags": [
+      "--duration"
+    ],
+    "doc": "Hold the final measured or propagated registration posture."
+  },
+  {
+    "verb": "vault",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 3,
+    "flags": [
+      "--hand",
+      "--stroke",
+      "--height",
+      "--speed",
+      "--cross",
+      "--xtrim",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "--hand      initially occupied throwing hand"
+  },
+  {
+    "verb": "forecast",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 3,
+    "flags": [
+      "--hand",
+      "--age",
+      "--tag",
+      "--limit",
+      "--timeout",
+      "--hand",
+      "--age",
+      "--tag",
+      "--limit",
+      "--timeout",
+      "--hand",
+      "--age",
+      "--tag",
+      "--limit",
+      "--timeout",
+      "--hand",
+      "--age",
+      "--tag",
+      "--limit",
+      "--timeout",
+      "--hand",
+      "--age",
+      "--tag",
+      "--limit",
+      "--timeout"
+    ],
+    "doc": "--hand      hand completing the preceding launch"
+  },
+  {
+    "verb": "receive",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 3,
+    "flags": [
+      "--hand",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout"
+    ],
+    "doc": "--hand      next throwing hand"
+  },
+  {
+    "verb": "exchange",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 3,
+    "flags": [
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "--hand         loaded throwing palm"
+  },
+  {
+    "verb": "reacquire",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 3,
+    "flags": [],
+    "doc": "--duration   maximum recovery interval"
+  },
+  {
+    "verb": "cradle",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 3,
+    "flags": [
+      "--duration",
+      "--timeout"
+    ],
+    "doc": "Hold occupied palms and receive remaining airborne balls."
+  },
+  {
+    "verb": "enclose",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [
+      "--duration",
+      "--strength",
+      "--timeout"
+    ],
+    "doc": "Create the established distal hook and opposed power cage."
+  },
+  {
+    "verb": "spin",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [
+      "--angle",
+      "--duration",
+      "--lift",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "Perform the inherited roll while keeping arm pitch neutral."
+  },
+  {
+    "verb": "recage",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [],
+    "doc": "Restore containment and resume an interrupted roll."
+  },
+  {
+    "verb": "orient",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [
+      "--duration",
+      "--clearance",
+      "--timeout"
+    ],
+    "doc": "Reconstruct post-spin geometry and orient the nib downward."
+  },
+  {
+    "verb": "register",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [
+      "--duration",
+      "--clearance",
+      "--timeout"
+    ],
+    "doc": "Register the hand-relative nib above the cap mouth."
+  },
+  {
+    "verb": "clear_thumb",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [
+      "--duration",
+      "--release",
+      "--timeout"
+    ],
+    "doc": "Withdraw the opposed thumb before the collar reaches the hand."
+  },
+  {
+    "verb": "probe_bore",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [
+      "--duration",
+      "--depth",
+      "--timeout"
+    ],
+    "doc": "Approach and enter the bore with fixed registered attitude."
+  },
+  {
+    "verb": "seat",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [
+      "--duration",
+      "--depth",
+      "--compliance",
+      "--timeout"
+    ],
+    "doc": "Advance axially with bounded contact-conditioned compliance."
+  },
+  {
+    "verb": "maintain",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 3,
+    "flags": [
+      "--duration"
+    ],
+    "doc": "Hold registration and finish any unloaded residual axial travel."
+  },
+  {
+    "verb": "vault",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 4,
+    "flags": [
+      "--hand",
+      "--stroke",
+      "--height",
+      "--speed",
+      "--cross",
+      "--xtrim",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "Immediate opening launch without loaded-hand translation."
+  },
+  {
+    "verb": "forecast",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 4,
+    "flags": [
+      "--at",
+      "--tag",
+      "--limit",
+      "--timeout",
+      "--at",
+      "--tag",
+      "--limit",
+      "--timeout",
+      "--at",
+      "--tag",
+      "--limit",
+      "--timeout",
+      "--at",
+      "--tag",
+      "--limit",
+      "--timeout",
+      "--at",
+      "--tag",
+      "--limit",
+      "--timeout"
+    ],
+    "doc": "Retract and track both landing queues while waiting for an"
+  },
+  {
+    "verb": "settle",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 4,
+    "flags": [
+      "--hand",
+      "--at",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--at",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--at",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--at",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--at",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout",
+      "--hand",
+      "--at",
+      "--minimum",
+      "--dwell",
+      "--late",
+      "--maximum",
+      "--timeout"
+    ],
+    "doc": "Concurrent impact absorption and launch-slot synchronization."
+  },
+  {
+    "verb": "exchange",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 4,
+    "flags": [
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--terminal",
+      "--loft_scale",
+      "--wait",
+      "--timeout",
+      "--on_trap",
+      "--hand",
+      "--stroke",
+      "--height",
+      "--tilt",
+      "--lead",
+      "--share",
+      "--boost",
+      "--cross_bias",
+      "--terminal",
+      "--loft_scale",
+      "--wait",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "Contact-qualified regular or terminal cascade launch."
+  },
+  {
+    "verb": "recover_load",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 4,
+    "flags": [],
+    "doc": "Restore a late/rebounding load and retry the interrupted"
+  },
+  {
+    "verb": "cradle",
+    "origin_arena": "bimanual_3ball_juggle",
+    "generation": 4,
+    "flags": [
+      "--duration",
+      "--strength",
+      "--timeout"
+    ],
+    "doc": "Maintain confirmed loads and finish pending receptions without"
+  },
+  {
+    "verb": "brace",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--strength"
+    ],
+    "doc": "Seat the cube with an almost stationary horizontal wrist."
+  },
+  {
+    "verb": "dock",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--depth",
+      "--on_trap",
+      "--duration",
+      "--depth",
+      "--on_trap",
+      "--duration",
+      "--depth",
+      "--on_trap"
+    ],
+    "doc": "Position and curl the middle/ring pair before driving laterally."
+  },
+  {
+    "verb": "corner_drive",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--gain",
+      "--on_trap",
+      "--duration",
+      "--gain",
+      "--on_trap",
+      "--duration",
+      "--gain",
+      "--on_trap"
+    ],
+    "doc": "Apply coordinated positive-Z torque through the central digits."
+  },
+  {
+    "verb": "inspect",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--duration"
+    ],
+    "doc": "Request one sparse frame only while additional strokes are useful."
+  },
+  {
+    "verb": "peel",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--on_trap",
+      "--duration",
+      "--on_trap"
+    ],
+    "doc": "Separate distal pads from the rim before returning laterally."
+  },
+  {
+    "verb": "recage",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 6,
+    "flags": [],
+    "doc": "Relieve excessive distal force and restore passive containment."
+  },
+  {
+    "verb": "retain",
+    "origin_arena": "rubik_blind_solve",
+    "generation": 6,
+    "flags": [
+      "--duration"
+    ],
+    "doc": "Preserve tangential endpoint coordinates; remove excess squeeze"
+  },
+  {
+    "verb": "enclose",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--strength",
+      "--timeout"
+    ],
+    "doc": "Create the established distal hook and opposed cage."
+  },
+  {
+    "verb": "spin",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [
+      "--angle",
+      "--duration",
+      "--lift",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "Roll the enclosed stylus at neutral arm pitch."
+  },
+  {
+    "verb": "recage",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [],
+    "doc": "Restore opposition and complete an interrupted roll."
+  },
+  {
+    "verb": "orient",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--clearance",
+      "--timeout"
+    ],
+    "doc": "Reconstruct the stylus frame and point the nib downward."
+  },
+  {
+    "verb": "register",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--clearance",
+      "--timeout"
+    ],
+    "doc": "Translate the downward nib above the observed green collar."
+  },
+  {
+    "verb": "dock",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--clearance",
+      "--release",
+      "--timeout"
+    ],
+    "doc": "Approach the collar before withdrawing major thumb support."
+  },
+  {
+    "verb": "meter_release",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--depth",
+      "--release",
+      "--timeout",
+      "--on_trap"
+    ],
+    "doc": "Transfer opposition gradually while approaching shallow entry."
+  },
+  {
+    "verb": "reseal",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [],
+    "doc": "Briefly restore opposition without undoing lateral alignment."
+  },
+  {
+    "verb": "seat",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--depth",
+      "--release",
+      "--compliance",
+      "--timeout"
+    ],
+    "doc": "Advance the registered nib while metering remaining opposition."
+  },
+  {
+    "verb": "maintain",
+    "origin_arena": "virtuoso_pen_spin_and_cap",
+    "generation": 6,
+    "flags": [
+      "--duration",
+      "--residual"
+    ],
+    "doc": "Maintain the transferred grasp and finish unloaded residual travel."
+  }
+]

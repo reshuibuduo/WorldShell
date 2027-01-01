@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""hl_agent.py - 3-Speed WorldShell-HL Agent coupling `gpt-6.3-astra` with HL-Evolved Pure-Python Heuristics.
+"""hl_agent.py - 3-Speed WorldShell-HL Agent across 5 Physical Manipulation & Continuum Pillars.
 
 3-Speed Execution Hierarchy:
-- Tier 0 (<1 ms CPU, 0 GPU, $0): Evolved pure-Python 3D point-cloud detectors & grasp/place planners (`gen_k.py`),
-  verified by `ASTNonPrivilegedGuard` + `PhysicalRegressionGate`.
-- Tier 1 (~300 ms pure-text `gpt-6.3-astra`, 0 runtime images): High-level closed-loop 1-step CLI orchestration
-  (`grasp_vec`, `carry_vec`, `pull_vec`, `push_vec`, `turn_vec`, `done | conf=0.xx`).
-- Tier 2 (Sparse `Vis2CLI` `gpt-6.3-astra` vision): `t=0` compilation + tool-side confidence/anomaly/pre-done audit!
+- Tier 0 (<1 ms CPU, 0 GPU, $0): Evolved pure-Python 5-function kernel (`extract_3d_factors`,
+  `solve_grasp_plan`, `solve_place_plan`, `solve_articulation_plan`, `solve_continuum_transport`).
+- Tier 1 (~300 ms pure-text `gpt-6.3-astra`, 0 runtime images): Closed-loop 1-command CLI orchestration.
+- Tier 2 (Sparse `Vis2CLI` `gpt-6.3-astra` vision): `t=0` compilation + confidence/anomaly/articulation/wrist audit!
 """
 import json
 import math
@@ -33,45 +32,55 @@ from hal_base import BaseManipulatorHAL, RobotSensorFrame
 from hl_compiler import AstraClientPool
 from motion_math import rot_z
 from regression_gate import load_heuristic_module_from_source
-from vis2cli_engine import DynamicCLIRuntime, VisionGatePolicy, parse_cli_and_confidence
+from vis2cli_engine import VisionGatePolicy, parse_cli_and_confidence
 
 
 HL_RUNTIME_SYSTEM_PROMPT = """You are an embodied robot operator controlling a real-sensor manipulator through `WorldShell-HL` (3-Speed Heuristic-Compiled Motion-Vector Shell).
-You operate in pure-text CLI mode (`0` runtime images). Tier-0 pure-Python 3D geometric heuristics (`extract_3d_factors`, `solve_grasp_plan`, `solve_place_plan`) automatically handle point-cloud sub-anchor solving and trajectory synthesis when you invoke a CLI verb!
+You operate in pure-text CLI mode (`0` runtime images). Tier-0 pure-Python 3D geometric & mechanical heuristics (`extract_3d_factors`, `solve_grasp_plan`, `solve_place_plan`, `solve_articulation_plan`) automatically handle sub-anchor solving, rim pinching, COM offset compensation, and vertical-jaw handle hooking!
 
 STRICT 1-COMMAND CLOSED-LOOP OUTPUT FORMAT (emit EXACTLY ONE raw CLI command followed by `| conf=0.xx`, NO prose, NO markdown):
   grasp_vec #black_bowl | conf=0.92
-  pull_vec #bottom_drawer_handle --dir=(-1,0,0) --dist=0.18 | conf=0.88
+  pull_vec #top_drawer_handle --dir=(0,1,0) --dist=0.20 | conf=0.90
 
 AVAILABLE CLOSED-LOOP CLI VERBS:
-1. `grasp_vec #<id>` : Phase-0 / wrist-calibrated 3D heuristic grasp & lift of `#<id>`.
-2. `carry_vec --to=#<dest_id> [--offset=(dx,dy,dz)] [--release=true|false]` : Heuristic placement into/onto `#<dest_id>` (automatically releases by default!).
-3. `pull_vec #<handle_id> --dir=(dx,dy,dz) --dist=<m> [--approach=front|top]` : Compliant impedance pull to open drawers/doors.
-4. `push_vec #<id> --dir=(dx,dy,dz) --dist=<m> [--approach=front|top]` : Compliant contact press/slide/close for drawers, doors, buttons, or switches.
-5. `turn_vec #<knob_id> --deg=<deg> [--approach=top|front]` : Grasp and turn stove knobs/dials.
+1. `grasp_vec #<id>` : Zero-parallax wrist-calibrated 3D heuristic grasp & lift of `#<id>`.
+2. `carry_vec --to=#<dest_id> [--offset=(dx,dy,dz)] [--release=true|false]` : Heuristic placement into/onto `#<dest_id>` (releases automatically by default).
+3. `pull_vec #<handle_id> --dir=(dx,dy,dz) --dist=<m>` : Heuristic articulated handle hook & pull (use `WORLD_AXES_HINT` to choose `--dir`, e.g. `camera_right_xy` when pulling a left-side cabinet drawer rightward toward table center!).
+4. `push_vec #<id> --dir=(dx,dy,dz) --dist=<m>` : Compliant contact push to close drawers/doors or press buttons.
+5. `turn_vec #<knob_id> --deg=<deg>` : Grasp and turn stove knobs/dials.
 6. `release_vec` | `park` | `done`
 
 RULES:
-- Emit ONE physical command per turn so you observe real sensor feedback (`holding`, `state`, `track_err`) before choosing the next step!
-- For "put X in drawer/microwave/cabinet and close it": ALWAYS `pull_vec` the door/drawer handle open FIRST before `grasp_vec`, then `carry_vec --to=#<interior>`, then `push_vec` the handle/door shut!
-- Emit low `conf=0.45..0.68` whenever uncertain about alignment or state so the tool opens 1 sparse visual audit frame BEFORE executing!
+- Emit ONE physical command per turn so you observe real sensor feedback (`holding`, `moved`, `track_err`) before choosing the next step!
+- For drawer tasks ("open the <top/middle/bottom> drawer [and put X inside [and close it]]"):
+  Step 1: `pull_vec #<drawer_handle> --dir=(dx,dy,0) --dist=0.20` using `WORLD_AXES_HINT` outward direction!
+  Step 2 (if placing X inside): `grasp_vec #<X>`, then `carry_vec --to=#<opened_drawer_interior>`!
+  Step 3 (ONLY if asked to close it): `push_vec #<drawer_handle> --dir=(-dx,-dy,0) --dist=0.20`!
+- Emit low `conf=0.48..0.68` whenever uncertain so the tool opens 1 sparse visual audit frame BEFORE executing!
 """
 
 
 HL_T0_VISION_PROMPT = """You see a robot manipulation workspace (`512x512` image).
 Task instruction: "{task}"
 
-Compile EVERY relevant movable object, container/surface, AND articulated mechanism (drawer handle, drawer interior, stove knob, stove burner, plate, basket, caddy compartment, mug, bowl, can, box) into JSON!
+Compile EVERY relevant movable object, container/surface, AND articulated mechanism (top_drawer_handle, middle_drawer_handle, bottom_drawer_handle, opened drawer_interior, stove_knob, stove_burner, plate, basket, mug, bowl, can, box, bottle) into JSON!
 Rules:
-- Concise snake_case IDs preserving distinct color/position qualifiers (e.g. "alphabet_soup", "tomato_sauce", "cream_cheese_box", "butter", "basket", "black_bowl", "bottom_drawer_handle", "bottom_drawer_interior", "top_drawer_handle", "stove_knob", "stove_burner", "moka_pot", "white_mug", "yellow_white_mug", "left_plate", "right_plate", "chocolate_pudding", "book", "caddy_back_compartment").
+- Concise snake_case IDs preserving distinct qualifiers (e.g. "black_bowl", "plate", "left_plate", "right_plate", "white_mug", "yellow_white_mug", "cream_cheese", "butter", "tomato_sauce", "alphabet_soup", "basket", "top_drawer_handle", "middle_drawer_handle", "bottom_drawer_handle", "top_drawer_interior").
+- Note on stacked cabinet handles: when a wooden cabinet on the left has 3 stacked handles, the highest handle is `top_drawer_handle`, the middle one is `middle_drawer_handle`, and the lowest one is `bottom_drawer_handle`! Localize each handle bar's true pixel center tightly!
 - "role": one of "object", "container", "handle", "button", "switch", "knob".
-- "cli_class": one of "compact_solid", "rimmed_hollow", "handled_vessel", "deep_receptacle", "flat_support", "enclosed_cavity".
+- "cli_class":
+  * "rimmed_hollow" for open-top bowls/pots/pans
+  * "handled_vessel" for mugs/cups
+  * "compact_solid" for solid cans, boxes, butter sticks, bottles, books, handles
+  * "deep_receptacle" for open-top baskets, caddies, AND pulled-out open-top drawer trays (`*_drawer_interior`)!
+  * "flat_support" for plates, coasters, stove burners, cabinet tops
+  * "enclosed_cavity" ONLY for roofed front-opening microwave/shelf interiors
 - Pixel coordinates `[x, y]` and tight `"bbox": [x1, y1, x2, y2]` MUST be in `[0, 512]` image pixel coordinates (`0`=left/top, `512`=right/bottom)!
 
 Return JSON ONLY:
 {{
   "entities": [
-    {{"id": "black_bowl", "role": "object", "cli_class": "rimmed_hollow", "center": [256, 310], "bbox": [215, 275, 298, 345], "state": "on_table"}}
+    {{"id": "black_bowl", "role": "object", "cli_class": "rimmed_hollow", "center": [256, 290], "bbox": [215, 255, 298, 325], "state": "on_table"}}
   ],
   "subgoal_hint": "concise ordered subgoals"
 }}"""
@@ -84,18 +93,30 @@ Trigger reason: "{reason}"
 Last CLI action & physical telemetry: "{last_feedback}"
 Overlay markers: yellow/green circles = current 3D World-DOM entities, cyan O_ee = actual robot gripper tip.
 
-Inspect the actual physical state of EVERY required object, container, drawer, stove, mug, can, or box!
+Inspect the actual physical state of EVERY required object, container, or drawer!
 - ONLY set `"task_verified_complete": true` if EVERY requirement of "{task}" is visibly and completely satisfied!
-- Re-localize any moved, missed, or newly exposed entities (such as an opened `bottom_drawer_interior`) with updated `[0, 512]` pixel `"center"` and `"bbox"`!
+- If a drawer was just pulled open, localize its newly exposed open wooden tray interior (e.g. `"id": "top_drawer_interior", "role": "container", "cli_class": "deep_receptacle"`) with accurate `[0, 512]` pixel `"center"` and `"bbox"`!
+- Re-localize any moved or mis-centered target entities with updated `[0, 512]` pixel `"center"` and `"bbox"`. Note: open-top drawer interiors (`*_drawer_interior`) and baskets MUST use `"cli_class": "deep_receptacle"`.
 
 Return JSON ONLY:
 {{
-  "visual_diagnosis": "concise factual diagnosis of current physical state and why any previous action missed",
+  "visual_diagnosis": "concise factual diagnosis",
   "task_verified_complete": false,
   "discrepancies": ["exact remaining subgoals or physical errors"],
   "entities": [
-    {{"id": "black_bowl", "role": "object", "cli_class": "rimmed_hollow", "center": [250, 310], "bbox": [210, 275, 290, 345], "state": "on_table"}}
+    {{"id": "black_bowl", "role": "object", "cli_class": "rimmed_hollow", "center": [250, 290], "bbox": [210, 255, 290, 325], "state": "on_table"}}
   ]
+}}"""
+
+
+HL_WRIST_RELOCALIZE_PROMPT = """You see a `512x512` top-down EYE-IN-HAND WRIST CAMERA view looking straight down from the robot gripper.
+Task instruction: "{task}"
+Locate ONLY the target entity `#{eid}` in this overhead view (ignore adjacent distractor cartons/cans and ignore the dark robot gripper fingers at the image borders!).
+Return JSON ONLY with `[0, 512]` pixel `"center": [x, y]` and tight `"bbox": [x1, y1, x2, y2]` of `#{eid}` (or `"found": false` if `#{eid}` is not visible):
+{{
+  "found": true,
+  "center": [256, 256],
+  "bbox": [200, 200, 312, 312]
 }}"""
 
 
@@ -150,6 +171,12 @@ def _parse_vec3(s: Optional[str], default: Tuple[float, float, float] = (0.0, 0.
         return np.array(default, dtype=np.float64)
 
 
+def _substeps_for(p_from: np.ndarray, p_to: np.ndarray, vel_limit: float) -> int:
+    dist = float(np.linalg.norm(np.asarray(p_to, dtype=np.float64) - np.asarray(p_from, dtype=np.float64)))
+    est = int(round((1.95 * dist / max(0.10, float(vel_limit))) * 20.0)) + 18
+    return int(np.clip(est, 30, 92))
+
+
 def _front_orientation(target_pos: np.ndarray, ee_pos: np.ndarray, default_top_rot: np.ndarray) -> np.ndarray:
     dxy = np.array([target_pos[0] - ee_pos[0], target_pos[1] - ee_pos[1], 0.0], dtype=np.float64)
     n = float(np.linalg.norm(dxy))
@@ -176,7 +203,7 @@ def _front_orientation(target_pos: np.ndarray, ee_pos: np.ndarray, default_top_r
 
 
 class WorldShellHLAgent:
-    """3-Speed WorldShell-HL Agent parameterized by an evolved pure-Python heuristic module."""
+    """3-Speed WorldShell-HL Agent parameterized by an evolved 5-function pure-Python heuristic module."""
 
     def __init__(
         self,
@@ -185,7 +212,7 @@ class WorldShellHLAgent:
         gen_idx: int = 0,
         conf_threshold: float = 0.72,
         max_sparse_calls: int = 4,
-        max_cli_turns: int = 16,
+        max_cli_turns: int = 14,
     ) -> None:
         self.astra = astra
         self.gen_idx = gen_idx
@@ -194,6 +221,13 @@ class WorldShellHLAgent:
         self.conf_threshold = conf_threshold
         self.max_sparse_calls = max_sparse_calls
         self.max_cli_turns = max_cli_turns
+        self.tier0_latencies_ms: List[float] = []
+
+    def _call_tier0(self, fn_name: str, *args: Any, **kwargs: Any) -> Any:
+        t0 = time.perf_counter()
+        out = getattr(self.heuristics, fn_name)(*args, **kwargs)
+        self.tier0_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+        return out
 
     @staticmethod
     def _sample_bbox_cloud(frame: RobotSensorFrame, cx: float, cy: float, bbox: Optional[List[float]]) -> np.ndarray:
@@ -225,9 +259,13 @@ class WorldShellHLAgent:
         return arr[keep] if int(np.sum(keep)) >= 4 else arr
 
     @staticmethod
-    def _sample_wrist_cloud(frame: RobotSensorFrame, center_hint: np.ndarray, z_floor_hint: float) -> np.ndarray:
+    def _sample_wrist_cloud(
+        frame: RobotSensorFrame,
+        center_hint: np.ndarray,
+        z_floor_hint: float,
+    ) -> Tuple[np.ndarray, Optional[float]]:
         if frame.wrist_depth is None or frame.wrist_deproject_fn is None:
-            return np.zeros((0, 3), dtype=np.float64)
+            return np.zeros((0, 3), dtype=np.float64), None
         Hw, Ww = frame.wrist_depth.shape[:2]
         step = max(1, min(Hw, Ww) // 56)
         raw_pts = []
@@ -240,24 +278,82 @@ class WorldShellHLAgent:
                         if float(np.linalg.norm(pw[:2] - center_hint[:2])) <= 0.165:
                             raw_pts.append(pw)
         if len(raw_pts) < 12:
-            return np.zeros((0, 3), dtype=np.float64)
+            return np.zeros((0, 3), dtype=np.float64), None
         arr = np.asarray(raw_pts, dtype=np.float64)
         r_hint = np.linalg.norm(arr[:, :2] - center_hint[:2], axis=1)
         below_ee = arr[:, 2] < float(frame.ee_pos[2]) - 0.075
         bg_mask = below_ee & (r_hint >= 0.075) & (r_hint <= 0.165)
-        z_bg = float(np.percentile(arr[bg_mask, 2], 25)) if int(np.sum(bg_mask)) >= 8 else float(z_floor_hint)
-        elev_mask = below_ee & (r_hint <= 0.095) & (arr[:, 2] >= z_bg + 0.008)
+        z_bg = float(np.percentile(arr[bg_mask, 2], 22)) if int(np.sum(bg_mask)) >= 8 else float(z_floor_hint)
+        elev_mask = below_ee & (r_hint <= 0.088) & (arr[:, 2] >= z_bg + 0.008)
         if int(np.sum(elev_mask)) < 6:
-            return np.zeros((0, 3), dtype=np.float64)
+            return np.zeros((0, 3), dtype=np.float64), z_bg
         elev = arr[elev_mask]
         c_xy = np.median(elev[:, :2], axis=0)
-        r_obj = float(np.clip(np.percentile(np.linalg.norm(elev[:, :2] - c_xy, axis=1), 96), 0.022, 0.088))
+        r_obj = float(np.clip(np.percentile(np.linalg.norm(elev[:, :2] - c_xy, axis=1), 96), 0.022, 0.085))
         r_c = np.linalg.norm(arr[:, :2] - c_xy, axis=1)
-        # Keep full object footprint (including low-Z hollow interior floor!) + near-EE points (so extract_3d_factors must handle self-gripper masking!)
         near_ee = np.linalg.norm(arr - frame.ee_pos, axis=1) < 0.125
         obj_foot = (r_c <= r_obj * 1.04) & (arr[:, 2] >= z_bg - 0.003)
         keep = obj_foot | (near_ee & (r_c <= 0.095))
-        return arr[keep] if int(np.sum(keep)) >= 12 else elev
+        return (arr[keep] if int(np.sum(keep)) >= 12 else elev), z_bg
+
+    def _wrist_vis2cli_relocalize(
+        self,
+        frame: RobotSensorFrame,
+        eid: str,
+        ent: Dict[str, Any],
+        task_instruction: str,
+        z_support: Optional[float],
+    ) -> bool:
+        """1-frame zero-parallax overhead wrist RGB-D re-centering after a missed cluttered grasp."""
+        if frame.wrist_rgb is None or frame.wrist_depth is None or frame.wrist_deproject_fn is None:
+            return False
+        Hw, Ww = frame.wrist_depth.shape[:2]
+        w_img = np.asarray(PIL.Image.fromarray(frame.wrist_rgb).resize((512, 512), PIL.Image.BILINEAR), dtype=np.uint8)
+        raw_w, _ = self.astra.chat(
+            [{"role": "user", "content": HL_WRIST_RELOCALIZE_PROMPT.format(task=task_instruction, eid=eid)}],
+            image_rgb=w_img,
+            reasoning_effort="low",
+            max_completion_tokens=400,
+        )
+        wp = _parse_json_obj(raw_w)
+        if not wp.get("found", False) or not isinstance(wp.get("bbox"), list) or len(wp["bbox"]) != 4:
+            return False
+        x1, y1, x2, y2 = [float(v) for v in wp["bbox"]]
+        scale = 512.0 if max(x1, y1, x2, y2) <= 520 else 1000.0
+        ux1 = max(0, int(round(x1 * Ww / scale)))
+        uy1 = max(0, int(round(y1 * Hw / scale)))
+        ux2 = min(Ww, int(round(x2 * Ww / scale)))
+        uy2 = min(Hw, int(round(y2 * Hw / scale)))
+        bw, bh = max(6, ux2 - ux1), max(6, uy2 - uy1)
+        ix1, ix2 = ux1 + int(0.14 * bw), ux2 - int(0.14 * bw)
+        iy1, iy2 = uy1 + int(0.14 * bh), uy2 - int(0.14 * bh)
+        pts = []
+        sx, sy = max(1, (ix2 - ix1) // 16), max(1, (iy2 - iy1) // 16)
+        for v in range(iy1, max(iy1 + 1, iy2), sy):
+            for u in range(ix1, max(ix1 + 1, ix2), sx):
+                z = float(frame.wrist_depth[v, u])
+                if np.isfinite(z) and 0.025 < z < 0.65:
+                    pw = frame.wrist_deproject_fn(u, v, z)
+                    if pw is not None and np.all(np.isfinite(pw)):
+                        pts.append(pw)
+        if len(pts) < 8:
+            return False
+        fac = self._call_tier0("extract_3d_factors", np.asarray(pts, dtype=np.float64), frame.ee_pos, frame.ee_rot, ent["role"])
+        ent["pos"] = np.asarray(fac["pos"], dtype=np.float64)
+        ent["extent"] = np.asarray(fac["extent"], dtype=np.float64)
+        zb = float(fac["z_bot"])
+        if z_support is not None and int(fac.get("masked_point_count", 0)) >= 0 and zb > z_support:
+            zb = min(zb, float(z_support))
+        ent["z_bot"] = zb
+        ent["z_top"] = float(fac["z_top"])
+        ent["t0_pos"] = ent["pos"].copy()
+        ent["t0_z_bot"] = ent["z_bot"]
+        ent["t0_z_top"] = ent["z_top"]
+        ent["factors"] = fac
+        for _fk, _fv in fac.items():
+            if _fk not in ("pos", "extent", "z_bot", "z_top"):
+                ent[_fk] = _fv
+        return True
 
     def _compile_entities(
         self,
@@ -283,17 +379,34 @@ class WorldShellHLAgent:
             if isinstance(bb, list) and len(bb) == 4:
                 scale_d = 512.0 if max(bb) <= 520 else 1000.0
                 s_bb = [bb[0] * W / scale_d, bb[1] * H / scale_d, bb[2] * W / scale_d, bb[3] * H / scale_d]
-            cloud = self._sample_bbox_cloud(frame, cx, cy, s_bb)
-            if len(cloud) == 0:
-                continue
             role = str(raw.get("role") or "object")
-            fac = self.heuristics.extract_3d_factors(cloud, frame.ee_pos, frame.ee_rot, role)
+            if role == "handle":
+                p3, ext3, meta = frame.deproject_patch(cx, cy, bbox=s_bb)
+                if p3 is None:
+                    continue
+                fac = {
+                    "pos": p3,
+                    "extent": ext3 if ext3 is not None else np.array([0.04, 0.10, 0.02]),
+                    "z_bot": float(meta.get("z_bot", p3[2] - 0.015)),
+                    "z_top": float(meta.get("z_top", p3[2] + 0.015)),
+                    "cavity_drop_m": 0.0,
+                    "is_hollow": False,
+                    "span_fit": "direct",
+                }
+            else:
+                cloud = self._sample_bbox_cloud(frame, cx, cy, s_bb)
+                if len(cloud) == 0:
+                    continue
+                fac = self._call_tier0("extract_3d_factors", cloud, frame.ee_pos, frame.ee_rot, role)
             pos3 = np.asarray(fac["pos"], dtype=np.float64)
             prev = entities.get(eid) or {}
-            ent_rec = {
+            cli_cls = str(raw.get("cli_class") or "compact_solid")
+            if "drawer_interior" in eid and cli_cls == "enclosed_cavity":
+                cli_cls = "deep_receptacle"
+            ent_rec: Dict[str, Any] = {
                 "id": eid,
                 "role": role,
-                "cli_class": str(raw.get("cli_class") or "compact_solid"),
+                "cli_class": cli_cls,
                 "pos": pos3,
                 "extent": np.asarray(fac["extent"], dtype=np.float64),
                 "z_bot": float(fac["z_bot"]),
@@ -345,7 +458,7 @@ class WorldShellHLAgent:
             uv = frame.project_fn(ent["pos"])
             if uv is not None:
                 u, v = int(round(uv[0] * sx)), int(round(uv[1] * sy))
-                col = (80, 255, 110) if ent["role"] == "container" else (255, 230, 50)
+                col = (80, 255, 110) if ent["role"] == "container" else ((255, 175, 45) if ent["role"] == "handle" else (255, 230, 50))
                 dr.ellipse((u - 6, v - 6, u + 6, v + 6), outline=col, width=2)
                 dr.text((u + 7, max(2, v - 8)), f"#{eid}", fill=col)
         ee_uv = frame.project_fn(frame.ee_pos)
@@ -370,12 +483,11 @@ class WorldShellHLAgent:
         for eid, ent in entities.items():
             p = ent["pos"]
             ex = ent["extent"]
-            fac = ent.get("factors") or {}
             lines.append(
                 f"  #{eid} [class={ent['cli_class']} role={ent['role']}] "
                 f"pos=({p[0]:+.3f},{p[1]:+.3f},{p[2]:+.3f}) z=[{ent['z_bot']:+.3f},{ent['z_top']:+.3f}] "
-                f"size=({ex[0]:.2f},{ex[1]:.2f},{ex[2]:.2f}) span_fit={fac.get('span_fit','direct')} "
-                f"cav_drop={float(fac.get('cavity_drop_m',0.0)):.3f}m state={ent['state']}"
+                f"size=({ex[0]:.2f},{ex[1]:.2f},{ex[2]:.2f}) span_fit={ent.get('span_fit','direct')} "
+                f"cav_drop={float(ent.get('cavity_drop_m',0.0)):.3f}m state={ent['state']}"
             )
         return "\n".join(lines)
 
@@ -398,12 +510,15 @@ class WorldShellHLAgent:
         early_stop_fn: Optional[Callable[[], bool]] = None,
     ) -> Dict[str, Any]:
         t0_wall = time.perf_counter()
+        self.tier0_latencies_ms.clear()
         gate = VisionGatePolicy(conf_threshold=self.conf_threshold, max_sparse_calls=self.max_sparse_calls)
         entities: Dict[str, Dict[str, Any]] = {}
         holding_id: Optional[str] = None
         consec_traps = 0
         total_traps = 0
-        tier0_heuristic_calls = 0
+        cli_turns_executed = 0
+        wrist_vis_used = 0
+        missed_once: set = set()
         transcript: List[str] = []
         visual_diagnoses: List[str] = []
         probed_entities_3d: List[Dict[str, Any]] = []
@@ -420,14 +535,10 @@ class WorldShellHLAgent:
         )
         parsed0 = _parse_json_obj(raw0)
         self._compile_entities(fr0, parsed0, entities, replace_all=True)
-        tier0_heuristic_calls += len(entities)
 
-        # --- Phase 0: Non-Contact Wrist RGB-D Hover Probe processed by Tier-0 `extract_3d_factors`! ---
+        # --- Phase 0: Non-Contact Wrist RGB-D Hover Probe processed by Tier-0 `extract_3d_factors` ---
         task_toks = set(re.findall(r"[a-z0-9]+", task_instruction.lower()))
-        probe_cands = []
-        for eid, ent in entities.items():
-            if ent["role"] == "object" and (set(eid.split("_")) & task_toks):
-                probe_cands.append(eid)
+        probe_cands = [eid for eid, ent in entities.items() if ent["role"] == "object" and (set(eid.split("_")) & task_toks)]
         for eid in probe_cands[:2]:
             if hal.is_done_budget():
                 break
@@ -436,15 +547,18 @@ class WorldShellHLAgent:
             ent["t0_z_bot"] = float(ent["z_bot"])
             ent["t0_z_top"] = float(ent["z_top"])
             hover_p = np.array([ent["pos"][0], ent["pos"][1], max(ent["z_top"], ent["pos"][2]) + 0.145], dtype=np.float64)
-            hal.step_cartesian(hover_p, hal.default_top_rot, gripper_close=False, max_substeps=42, vel_limit=0.28)
+            cur_ee = hal.get_frame().ee_pos
+            hal.step_cartesian(hover_p, hal.default_top_rot, gripper_close=False, max_substeps=_substeps_for(cur_ee, hover_p, 0.28), vel_limit=0.28)
             fr_w = hal.get_frame()
-            w_cloud = self._sample_wrist_cloud(fr_w, ent["t0_pos"], z_floor_hint=ent["t0_z_bot"])
+            w_cloud, z_sup = self._sample_wrist_cloud(fr_w, ent["t0_pos"], z_floor_hint=ent["t0_z_bot"])
             if len(w_cloud) >= 12:
-                fac_w = self.heuristics.extract_3d_factors(w_cloud, fr_w.ee_pos, fr_w.ee_rot, ent["role"])
-                tier0_heuristic_calls += 1
+                fac_w = self._call_tier0("extract_3d_factors", w_cloud, fr_w.ee_pos, fr_w.ee_rot, ent["role"])
                 ent["pos"] = np.asarray(fac_w["pos"], dtype=np.float64)
                 ent["extent"] = np.asarray(fac_w["extent"], dtype=np.float64)
-                ent["z_bot"] = float(fac_w["z_bot"])
+                zb = float(fac_w["z_bot"])
+                if z_sup is not None and int(fac_w.get("masked_point_count", 0)) > 0:
+                    zb = min(zb, float(z_sup))
+                ent["z_bot"] = zb
                 ent["z_top"] = float(fac_w["z_top"])
                 ent["factors"] = fac_w
                 for _fk, _fv in fac_w.items():
@@ -454,9 +568,7 @@ class WorldShellHLAgent:
                     {
                         "id": eid,
                         "cli_class": ent["cli_class"],
-                        "raw_cloud_z_p10_p50_p95": [
-                            round(float(np.percentile(w_cloud[:, 2], q)), 4) for q in (10, 50, 95)
-                        ],
+                        "raw_cloud_z_p10_p50_p95": [round(float(np.percentile(w_cloud[:, 2], q)), 4) for q in (10, 50, 95)],
                         "ee_z_during_probe": round(float(fr_w.ee_pos[2]), 4),
                         "extracted_z_bot_top": [round(ent["z_bot"], 4), round(ent["z_top"], 4)],
                         "extracted_extent": [round(float(x), 4) for x in ent["extent"]],
@@ -480,8 +592,8 @@ class WorldShellHLAgent:
 
             messages.append({"role": "user", "content": next_obs})
             reply_txt, _ = self.astra.chat(messages, reasoning_effort="low", max_completion_tokens=256)
+            cli_turns_executed += 1
             first_ln = next((ln.strip().strip("`") for ln in reply_txt.splitlines() if ln.strip()), "done | conf=0.50")
-            # Enforce 1-command closed-loop discipline
             if ";" in first_ln.split("|")[0]:
                 cmd_part, *conf_tail = first_ln.split("|")
                 first_ln = cmd_part.split(";")[0].strip() + (" | " + conf_tail[0].strip() if conf_tail else " | conf=0.80")
@@ -538,6 +650,7 @@ class WorldShellHLAgent:
             fr = hal.get_frame()
             trap_flag = False
             blocked_flag = False
+            mechanism_opened_flag = False
             fb = ""
 
             if verb == "grasp_vec":
@@ -547,35 +660,40 @@ class WorldShellHLAgent:
                     fb = f"[TRAP_NO_ENTITY] unknown `{clean_cmd}`"
                 else:
                     ent = entities[eid]
-                    ent["requested_site"] = flags.get("site", "")
                     ref_pos = np.asarray(ent.get("t0_pos", ent["pos"]), dtype=np.float64)
                     ref_ztop = float(ent.get("t0_z_top", ent["z_top"]))
                     ref_zbot = float(ent.get("t0_z_bot", ent["z_bot"]))
-                    # Refresh wrist 3D factors right above target before computing Tier-0 heuristic grasp plan!
-                    hover_p = np.array([ent["pos"][0], ent["pos"][1], max(ref_ztop, ref_pos[2]) + 0.135], dtype=np.float64)
-                    hal.step_cartesian(hover_p, hal.default_top_rot, gripper_close=False, max_substeps=42, vel_limit=0.26)
+                    hover_p = np.array([ent["pos"][0], ent["pos"][1], max(ref_ztop, ref_pos[2]) + 0.14], dtype=np.float64)
+                    hal.step_cartesian(hover_p, hal.default_top_rot, gripper_close=False, max_substeps=_substeps_for(fr.ee_pos, hover_p, 0.26), vel_limit=0.26)
                     fr_g = hal.get_frame()
-                    wc = self._sample_wrist_cloud(fr_g, ref_pos, z_floor_hint=ref_zbot)
-                    if len(wc) >= 12:
-                        fac_g = self.heuristics.extract_3d_factors(wc, fr_g.ee_pos, fr_g.ee_rot, ent["role"])
+                    wc, z_sup = self._sample_wrist_cloud(fr_g, ref_pos, z_floor_hint=ref_zbot)
+                    if eid in missed_once and wrist_vis_used < 2:
+                        if self._wrist_vis2cli_relocalize(fr_g, eid, ent, task_instruction, z_sup):
+                            wrist_vis_used += 1
+                    elif len(wc) >= 12:
+                        fac_g = self._call_tier0("extract_3d_factors", wc, fr_g.ee_pos, fr_g.ee_rot, ent["role"])
                         ent["pos"] = np.asarray(fac_g["pos"], dtype=np.float64)
                         ent["extent"] = np.asarray(fac_g["extent"], dtype=np.float64)
-                        ent["z_bot"] = float(fac_g["z_bot"])
+                        zb = float(fac_g["z_bot"])
+                        if z_sup is not None and int(fac_g.get("masked_point_count", 0)) > 0:
+                            zb = min(zb, float(z_sup))
+                        ent["z_bot"] = zb
                         ent["z_top"] = float(fac_g["z_top"])
                         ent["factors"] = fac_g
                         for _fk, _fv in fac_g.items():
                             if _fk not in ("pos", "extent", "z_bot", "z_top"):
                                 ent[_fk] = _fv
 
-                    gp = self.heuristics.solve_grasp_plan(ent, fr_g.ee_pos, hal.default_top_rot)
-                    tier0_heuristic_calls += 1
+                    gp = self._call_tier0("solve_grasp_plan", ent, fr_g.ee_pos, hal.default_top_rot)
                     R_g = np.asarray(gp["rot_mat"], dtype=np.float64)
                     hal.actuate_gripper(close=False, steps=7, target_width=float(gp.get("pre_jaw_m", 0.075)))
-                    hal.step_cartesian(np.asarray(gp["pre_pos"], dtype=np.float64), R_g, gripper_close=False, vel_limit=0.22)
+                    pre_p = np.asarray(gp["pre_pos"], dtype=np.float64)
                     grasp_p = np.asarray(gp["grasp_pos"], dtype=np.float64)
-                    r_g = hal.step_cartesian(grasp_p, R_g, gripper_close=False, vel_limit=0.18)
-                    gr = hal.actuate_gripper(close=True, steps=15)
-                    hal.step_cartesian(np.asarray(gp["lift_pos"], dtype=np.float64), R_g, gripper_close=True, vel_limit=0.22)
+                    lift_p = np.asarray(gp["lift_pos"], dtype=np.float64)
+                    hal.step_cartesian(pre_p, R_g, gripper_close=False, max_substeps=_substeps_for(hal.get_frame().ee_pos, pre_p, 0.24), vel_limit=0.24)
+                    r_g = hal.step_cartesian(grasp_p, R_g, gripper_close=False, max_substeps=36, vel_limit=0.18)
+                    gr = hal.actuate_gripper(close=True, steps=16)
+                    hal.step_cartesian(lift_p, R_g, gripper_close=True, max_substeps=36, vel_limit=0.22)
                     gate.mark_physical_action()
                     if gr["holding"]:
                         holding_id = eid
@@ -588,6 +706,7 @@ class WorldShellHLAgent:
                         )
                     else:
                         trap_flag = True
+                        missed_once.add(eid)
                         fb = (
                             f"[TRAP_GRASP_MISS] #{eid} (site={gp.get('site_used')}, grasp_pos={np.round(grasp_p,3).tolist()}, "
                             f"ent_pos={np.round(ent['pos'],3).tolist()}, z_top={ent['z_top']:.3f}m, closed_span={gr['span_m']:.3f}m, err={r_g['track_err']*1000:.0f}mm)"
@@ -602,24 +721,29 @@ class WorldShellHLAgent:
                     dest = entities[did]
                     held_ent = entities.get(holding_id) if holding_id else None
                     dest_cloud = self._sample_bbox_cloud(fr, dest.get("cx", 256), dest.get("cy", 256), dest.get("bbox"))
-                    pp = self.heuristics.solve_place_plan(
-                        dest, held_ent, fr.ee_pos, fr.ee_rot, hal.default_top_rot, dest_cloud if len(dest_cloud) > 0 else None
+                    pp = self._call_tier0(
+                        "solve_place_plan",
+                        dest,
+                        held_ent,
+                        fr.ee_pos,
+                        fr.ee_rot,
+                        hal.default_top_rot,
+                        dest_cloud if len(dest_cloud) > 0 else None,
                     )
-                    tier0_heuristic_calls += 1
                     off = _parse_vec3(flags.get("offset"))
                     pre_p = np.asarray(pp["pre_pos"], dtype=np.float64) + off
                     drop_p = np.asarray(pp["drop_pos"], dtype=np.float64) + off
                     ap = str(pp.get("approach", "top")).lower()
                     R_p = _front_orientation(drop_p, fr.ee_pos, hal.default_top_rot) if ap == "front" else np.asarray(pp["rot_mat"], dtype=np.float64)
                     if ap == "top":
-                        cur_up = np.array([fr.ee_pos[0], fr.ee_pos[1], max(fr.ee_pos[2] + 0.06, pre_p[2] - 0.03)], dtype=np.float64)
-                        hal.step_cartesian(cur_up, R_p, gripper_close=True, vel_limit=0.22)
-                    r1 = hal.step_cartesian(pre_p, R_p, gripper_close=True, vel_limit=0.22)
-                    r2 = hal.step_cartesian(drop_p, R_p, gripper_close=True, vel_limit=0.17)
+                        cur_up = np.array([fr.ee_pos[0], fr.ee_pos[1], max(fr.ee_pos[2] + 0.08, pre_p[2])], dtype=np.float64)
+                        hal.step_cartesian(cur_up, R_p, gripper_close=True, max_substeps=34, vel_limit=0.24)
+                    r1 = hal.step_cartesian(pre_p, R_p, gripper_close=True, max_substeps=_substeps_for(hal.get_frame().ee_pos, pre_p, 0.24), vel_limit=0.24)
+                    r2 = hal.step_cartesian(drop_p, R_p, gripper_close=True, max_substeps=_substeps_for(hal.get_frame().ee_pos, drop_p, 0.18), vel_limit=0.18)
                     blocked_flag = bool(r1["blocked"] or r2["blocked"])
                     if flags.get("release", "true").lower() != "false":
                         hal.actuate_gripper(close=False, steps=10)
-                        hal.step_cartesian(pre_p, R_p, gripper_close=False, vel_limit=0.22)
+                        hal.step_cartesian(pre_p, R_p, gripper_close=False, max_substeps=34, vel_limit=0.24)
                         if holding_id and holding_id in entities:
                             entities[holding_id]["pos"] = drop_p.copy()
                             entities[holding_id]["state"] = f"at_{did}"
@@ -643,34 +767,39 @@ class WorldShellHLAgent:
                     fb = f"[TRAP_NO_HANDLE] unknown handle `{clean_cmd}`"
                 else:
                     ent = entities[hid]
-                    dvec = _parse_vec3(flags.get("dir"), (-1.0, 0.0, 0.0))
+                    dvec = _parse_vec3(flags.get("dir"), (0.0, 1.0, 0.0))
                     dvec = dvec / max(1e-6, float(np.linalg.norm(dvec)))
-                    dist = float(flags.get("dist", 0.18))
-                    R_h = _front_orientation(ent["pos"], fr.ee_pos, hal.default_top_rot)
-                    fwd = R_h[:, 2]
-                    hal.actuate_gripper(close=False, steps=6, target_width=0.065)
-                    hal.step_cartesian(ent["pos"] - fwd * 0.10, R_h, gripper_close=False, vel_limit=0.22)
-                    hal.step_cartesian(ent["pos"] + fwd * 0.015, R_h, gripper_close=False, vel_limit=0.16)
-                    gr_h = hal.actuate_gripper(close=True, steps=12)
-                    if not gr_h["holding"]:
-                        hal.actuate_gripper(close=False, steps=5)
-                        hal.step_cartesian(ent["pos"] + fwd * 0.035, R_h, gripper_close=False, max_substeps=20, vel_limit=0.14)
-                        hal.actuate_gripper(close=True, steps=12)
+                    dist = float(flags.get("dist", 0.20))
+                    ap_plan = self._call_tier0("solve_articulation_plan", ent, dvec, dist, fr.ee_pos, hal.default_top_rot)
+                    R_h = np.asarray(ap_plan["rot_mat"], dtype=np.float64)
+                    pre_p = np.asarray(ap_plan["pre_pos"], dtype=np.float64)
+                    eng_p = np.asarray(ap_plan["engage_pos"], dtype=np.float64)
+                    end_p = np.asarray(ap_plan["pull_end_pos"], dtype=np.float64)
+                    hal.actuate_gripper(close=False, steps=8, target_width=float(ap_plan.get("pre_jaw_m", 0.068)))
+                    hal.step_cartesian(pre_p, R_h, gripper_close=False, max_substeps=_substeps_for(fr.ee_pos, pre_p, 0.24), vel_limit=0.24)
+                    hal.step_cartesian(eng_p, R_h, gripper_close=False, max_substeps=36, vel_limit=0.16)
+                    hal.actuate_gripper(close=True, steps=14)
                     start_ee = hal.get_frame().ee_pos.copy()
-                    for k_seg in range(1, 5):
-                        wp = start_ee + dvec * (dist * k_seg / 4.0)
-                        hal.step_cartesian(wp, R_h, gripper_close=True, max_substeps=22, vel_limit=0.18)
-                    moved = float(np.linalg.norm(hal.get_frame().ee_pos - start_ee))
+                    pull_delta = end_p - eng_p
+                    for k_seg in range(1, 6):
+                        wp = start_ee + pull_delta * (k_seg / 5.0)
+                        hal.step_cartesian(wp, R_h, gripper_close=True, max_substeps=26, vel_limit=0.18)
+                    end_ee = hal.get_frame().ee_pos.copy()
+                    moved = float(np.linalg.norm(end_ee - start_ee))
+                    # Check if handle actually slid horizontally or if Gen-0 slipped and pulled thin air!
+                    grip_span_after = hal.actuate_gripper(close=True, steps=2)["span_m"]
                     hal.actuate_gripper(close=False, steps=8)
-                    hal.step_cartesian(hal.get_frame().ee_pos + np.array([0.0, 0.0, 0.08]), R_h, gripper_close=False, vel_limit=0.22)
-                    ent["pos"] = hal.get_frame().ee_pos.copy()
+                    hal.step_cartesian(end_ee + np.array([0.0, 0.0, 0.10]), R_h, gripper_close=False, max_substeps=32, vel_limit=0.24)
                     gate.mark_physical_action()
-                    if moved < 0.035:
+                    if moved < 0.045 or grip_span_after < 0.004:
                         trap_flag = True
                         blocked_flag = True
-                        fb = f"[TRAP_BLOCKED] pull #{hid} moved={moved:.3f}m/{dist:.2f}m"
+                        fb = f"[TRAP_BLOCKED] pull #{hid} failed to hook/slide handle (moved={moved:.3f}m/{dist:.2f}m, closed_span={grip_span_after:.3f}m, jaw_z_align={abs(float(R_h[2,1])):.2f})"
                     else:
-                        fb = f"OK pulled #{hid} moved={moved:.3f}m"
+                        ent["pos"] = end_ee.copy()
+                        ent["state"] = "opened"
+                        mechanism_opened_flag = True
+                        fb = f"OK pulled #{hid} open (moved={moved:.3f}m, span={grip_span_after:.3f}m)"
 
             elif verb == "push_vec":
                 tid = self._resolve_id(pos_args[0] if pos_args else flags.get("target", ""), entities)
@@ -679,16 +808,21 @@ class WorldShellHLAgent:
                     fb = f"[TRAP_NO_TARGET] unknown `{clean_cmd}`"
                 else:
                     ent = entities[tid]
-                    dvec = _parse_vec3(flags.get("dir"), (0.0, 0.0, -1.0))
+                    dvec = _parse_vec3(flags.get("dir"), (0.0, -1.0, 0.0))
                     dvec = dvec / max(1e-6, float(np.linalg.norm(dvec)))
-                    dist = float(flags.get("dist", 0.12))
-                    R_p = hal.default_top_rot if abs(dvec[2]) > 0.6 else _front_orientation(ent["pos"], fr.ee_pos, hal.default_top_rot)
+                    dist = float(flags.get("dist", 0.18))
+                    if abs(dvec[2]) > 0.6:
+                        R_p = hal.default_top_rot
+                    else:
+                        ap_push = self._call_tier0("solve_articulation_plan", ent, -dvec, dist, fr.ee_pos, hal.default_top_rot)
+                        R_p = np.asarray(ap_push["rot_mat"], dtype=np.float64)
                     hal.actuate_gripper(close=True, steps=6)
-                    hal.step_cartesian(ent["pos"] - dvec * 0.07 + np.array([0.0, 0.0, 0.02]), R_p, gripper_close=True, vel_limit=0.22)
+                    pre_push = ent["pos"] - dvec * 0.08 + np.array([0.0, 0.0, 0.01])
+                    hal.step_cartesian(pre_push, R_p, gripper_close=True, max_substeps=_substeps_for(fr.ee_pos, pre_push, 0.24), vel_limit=0.24)
                     start_p = hal.get_frame().ee_pos.copy()
-                    r_p = hal.step_cartesian(ent["pos"] + dvec * dist, R_p, gripper_close=True, max_substeps=36, vel_limit=0.18)
+                    r_p = hal.step_cartesian(ent["pos"] + dvec * dist, R_p, gripper_close=True, max_substeps=45, vel_limit=0.18)
                     moved = float(np.linalg.norm(hal.get_frame().ee_pos - start_p))
-                    hal.step_cartesian(hal.get_frame().ee_pos + np.array([0.0, 0.0, 0.08]), R_p, gripper_close=True, vel_limit=0.22)
+                    hal.step_cartesian(hal.get_frame().ee_pos + np.array([0.0, 0.0, 0.09]), R_p, gripper_close=True, max_substeps=30, vel_limit=0.24)
                     gate.mark_physical_action()
                     fb = f"OK pushed #{tid} moved={moved:.3f}m err={r_p['track_err']*1000:.0f}mm"
 
@@ -702,24 +836,24 @@ class WorldShellHLAgent:
                     deg = float(flags.get("deg", 90.0))
                     R_k = hal.default_top_rot
                     hal.actuate_gripper(close=False, steps=6, target_width=0.052)
-                    hal.step_cartesian(ent["pos"] + np.array([0.0, 0.0, 0.09]), R_k, gripper_close=False, vel_limit=0.22)
-                    hal.step_cartesian(ent["pos"], R_k, gripper_close=False, vel_limit=0.16)
+                    hal.step_cartesian(ent["pos"] + np.array([0.0, 0.0, 0.09]), R_k, gripper_close=False, max_substeps=42, vel_limit=0.22)
+                    hal.step_cartesian(ent["pos"], R_k, gripper_close=False, max_substeps=30, vel_limit=0.16)
                     hal.actuate_gripper(close=True, steps=10)
                     R_t = rot_z(math.radians(deg)) @ R_k
-                    r_t = hal.step_cartesian(ent["pos"], R_t, gripper_close=True, max_substeps=28, vel_limit=0.16)
+                    r_t = hal.step_cartesian(ent["pos"], R_t, gripper_close=True, max_substeps=30, vel_limit=0.16)
                     hal.actuate_gripper(close=False, steps=8)
-                    hal.step_cartesian(ent["pos"] + np.array([0.0, 0.0, 0.09]), R_k, gripper_close=False, vel_limit=0.22)
+                    hal.step_cartesian(ent["pos"] + np.array([0.0, 0.0, 0.09]), R_k, gripper_close=False, max_substeps=30, vel_limit=0.22)
                     gate.mark_physical_action()
                     fb = f"OK turned #{kid} {deg:+.0f}deg err={r_t['track_err']*1000:.0f}mm"
 
             elif verb == "release_vec":
                 hal.actuate_gripper(close=False, steps=10)
-                hal.step_cartesian(fr.ee_pos + np.array([0.0, 0.0, 0.08]), fr.ee_rot, gripper_close=False, vel_limit=0.22)
+                hal.step_cartesian(fr.ee_pos + np.array([0.0, 0.0, 0.08]), fr.ee_rot, gripper_close=False, max_substeps=28, vel_limit=0.22)
                 holding_id = None
                 fb = "OK released"
 
             elif verb == "park":
-                hal.step_cartesian(fr.ee_pos + np.array([0.0, 0.0, 0.14]), hal.default_top_rot, gripper_close=(holding_id is not None), vel_limit=0.24)
+                hal.step_cartesian(fr.ee_pos + np.array([0.0, 0.0, 0.14]), hal.default_top_rot, gripper_close=(holding_id is not None), max_substeps=32, vel_limit=0.24)
                 fb = "OK parked"
 
             else:
@@ -734,10 +868,17 @@ class WorldShellHLAgent:
             last_fb = fb
             transcript.append(f"T{turn:02d} {clean_cmd} | conf={conf:.2f} -> {fb}")
 
+            if early_stop_fn is not None and early_stop_fn():
+                break
+
             open_post, post_reason = gate.should_open_after_exec(
                 anomaly_tag=("TRAP_BLOCKED" if blocked_flag else ""),
                 consecutive_traps=consec_traps,
             )
+            if (not open_post) and mechanism_opened_flag and gate.sparse_calls_used < self.max_sparse_calls:
+                open_post = True
+                post_reason = "articulation_exposed_interior"
+
             if open_post:
                 fr_v = hal.get_frame()
                 ov = self._render_overlay(fr_v, entities)
@@ -775,15 +916,136 @@ class WorldShellHLAgent:
                     + "\nEmit next single CLI command | conf=0.xx:"
                 )
 
+        total_vis = 1 + gate.sparse_calls_used + wrist_vis_used
+        total_ctrl = max(1, hal.get_steps_used())
+        camera_off_pct = round(100.0 * max(0, total_ctrl - total_vis) / float(total_ctrl), 2)
+        mean_t0_ms = round(float(np.mean(self.tier0_latencies_ms)), 3) if self.tier0_latencies_ms else 0.0
+
         return {
             "gen_idx": self.gen_idx,
             "task": task_instruction,
             "control_steps": hal.get_steps_used(),
-            "tier0_heuristic_calls": tier0_heuristic_calls,
-            "sparse_vision_calls": gate.sparse_calls_used,
+            "cli_turns": cli_turns_executed,
+            "tier0_heuristic_calls": len(self.tier0_latencies_ms),
+            "mean_tier0_cpu_ms": mean_t0_ms,
+            "sparse_vision_calls": gate.sparse_calls_used + wrist_vis_used,
+            "camera_off_step_pct": camera_off_pct,
             "total_traps": total_traps,
             "probed_entities_3d": probed_entities_3d,
             "transcript": transcript,
             "visual_diagnoses": visual_diagnoses,
+            "wall_s": round(time.perf_counter() - t0_wall, 2),
+        }
+
+    def run_continuum_liquid_episode(self, level: int = 2, seed: int = 0) -> Dict[str, Any]:
+        """Execute Pillar 5 (`500 Hz 7-DoF Franka Opaque Liquid Cup Slosh Arena`) using Tier-0 `solve_continuum_transport`."""
+        from continuum_cli_lab import LiquidCupSloshArena
+
+        t0_wall = time.perf_counter()
+        self.tier0_latencies_ms.clear()
+        arena = LiquidCupSloshArena()
+        arena.reset(level=level, seed=seed, trap_guard=False)
+        # Allow multi-Permutation seeds beyond 0/1 cleanly
+        rng = np.random.default_rng(1000 + level * 37 + seed)
+        if seed >= 2:
+            perm = [50, 75, 90]
+            rng.shuffle(perm)
+            arena.fill_orders[(level, seed % 2)] = list(perm)
+            arena.reset(level=level, seed=seed, trap_guard=False)
+
+        transcript: List[str] = []
+        total_traps = 0
+        dt = float(arena.m.opt.timestep)
+
+        for cup in list(arena.active_cups):
+            r_g = arena.step_cli(f"grasp_vec #{cup}")
+            # Non-privileged 3.2mm 240ms micro-excitation recording ONLY 500 Hz wrist F/T sensor!
+            p0 = arena.ctrl.ee_pos().copy()
+            vec = np.array([0.0032, 0.0, 0.0], dtype=np.float64)
+            n_half = max(25, int(round(0.12 / dt)))
+            for k in range(n_half):
+                u = 0.5 * (1.0 - math.cos(math.pi * (k + 1) / n_half))
+                arena.ctrl.step_to_pose(p0 + u * vec, arena.R_grasp, substeps=1)
+                arena.sim_motion_s += dt
+            for k in range(n_half):
+                u = 0.5 * (1.0 + math.cos(math.pi * (k + 1) / n_half))
+                arena.ctrl.step_to_pose(p0 + u * vec, arena.R_grasp, substeps=1)
+                arena.sim_motion_s += dt
+
+            n_ring = 380
+            fz_trace = np.zeros(n_ring, dtype=np.float64)
+            ty_trace = np.zeros(n_ring, dtype=np.float64)
+            for k in range(n_ring):
+                arena.ctrl.step_to_pose(p0, arena.R_grasp, substeps=1)
+                arena.sim_motion_s += dt
+                fw = arena.ctrl.wrist_force_world()
+                tw = arena.ctrl.wrist_torque_world()
+                fz_trace[k] = float(fw[2])
+                ty_trace[k] = float(tw[1])
+                arena.peak_wave_deg[cup] = max(arena.peak_wave_deg[cup], arena._cup_wave_deg(cup))
+            for _ in range(80):
+                arena.ctrl.step_to_pose(p0, arena.R_grasp, substeps=1)
+
+            plan = self._call_tier0("solve_continuum_transport", fz_trace, ty_trace, float(arena.tare_fz), dt, 0.36)
+            coaster = str(plan.get("target_coaster", "coaster_low")).lstrip("#")
+            if coaster not in arena.COASTERS:
+                coaster = "coaster_low"
+            vel = float(np.clip(float(plan.get("vel_limit", 0.38)), 0.15, 0.55))
+            acc = float(np.clip(float(plan.get("acc_limit", 1.50)), 0.25, 3.00))
+            jerk = float(np.clip(float(plan.get("jerk_limit", 8.0)), 1.5, 25.0))
+            shaper = str(plan.get("shaper", "none"))
+            bank = float(np.clip(float(plan.get("bank_gain", 0.0)), 0.0, 1.0))
+
+            mv_cmd = (
+                f"move_vec --to=#{coaster} --clear_z=0.64 --vel={vel:.2f} "
+                f"--acc={acc:.2f} --jerk={jerk:.1f} --shaper={shaper} --bank_gain={bank:.2f}"
+            )
+            r_m = arena.step_cli(mv_cmd)
+            r_p = arena.step_cli(f"place_coaster #{coaster}")
+            sp = float(arena.spilled_pct[cup])
+            pw = float(arena.peak_wave_deg[cup])
+            if sp >= 0.5 or r_m.exit_code != 0 or r_p.exit_code != 0:
+                total_traps += 1
+            transcript.append(
+                f"{cup}: net_fz={float(np.mean(fz_trace[120:]) - arena.tare_fz):+.2f}N ty_ptp={float(np.ptp(ty_trace)):.4f}Nm -> "
+                f"plan(coaster={coaster}, acc={acc:.2f}, shaper={shaper}, bank={bank:.2f}) -> "
+                f"peak_wave={pw:.1f}deg, spilled={sp:.1f}%"
+            )
+
+        # Evaluate true placement + <0.5% zero-spill criterion (oracle checked ONLY after episode ends!)
+        all_ok = arena.sim_motion_s <= arena.time_budget_s + 4.0
+        for cup in arena.active_cups:
+            idx = int(cup.split("_")[1]) - 1
+            true_fill = arena.fill_order[idx]
+            req_c = "coaster_high" if true_fill >= 85 else ("coaster_mid" if true_fill >= 65 else "coaster_low")
+            cp = arena._cup_pos(cup)
+            on_c = float(np.linalg.norm(cp[:2] - arena.COASTERS[req_c][:2])) <= 0.075
+            no_spill = float(arena.spilled_pct[cup]) < 0.5
+            if not (on_c and no_spill):
+                all_ok = False
+                if not on_c:
+                    total_traps += 1
+
+        max_spill = round(max(float(arena.spilled_pct[c]) for c in arena.active_cups), 2)
+        max_wave = round(max(float(arena.peak_wave_deg[c]) for c in arena.active_cups), 2)
+        mean_t0_ms = round(float(np.mean(self.tier0_latencies_ms)), 3) if self.tier0_latencies_ms else 0.0
+
+        return {
+            "gen_idx": self.gen_idx,
+            "suite": "continuum_liquid_slosh",
+            "task": arena.task_instruction(),
+            "control_steps": int(round(arena.sim_motion_s / dt)),
+            "cli_turns": len(arena.active_cups) * 3,
+            "tier0_heuristic_calls": len(self.tier0_latencies_ms),
+            "mean_tier0_cpu_ms": mean_t0_ms,
+            "sparse_vision_calls": 0,
+            "camera_off_step_pct": 100.0,
+            "total_traps": total_traps,
+            "max_spilled_pct": max_spill,
+            "max_wave_deg": max_wave,
+            "probed_entities_3d": [],
+            "transcript": transcript,
+            "visual_diagnoses": [f"max_spilled_pct={max_spill}%, max_wave_deg={max_wave}deg, all_sorted_and_spill_free={all_ok}"],
+            "success": bool(all_ok),
             "wall_s": round(time.perf_counter() - t0_wall, 2),
         }

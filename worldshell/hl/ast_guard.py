@@ -5,8 +5,14 @@ Enforces strict scientific guardrails on every LLM-evolved Python heuristic modu
 1. Allowed imports ONLY (`math`, `numpy`, `scipy`, `typing`). Zero `os`, `sys`, `subprocess`, `open`, `eval`, `exec`.
 2. Zero privileged simulator attributes (`sim`, `mjdata`, `body_xpos`, `qpos`, `unwrapped`, `bddl`, `check_success`).
 3. Zero per-task/object proper-noun string branching (`if "moka" in ...`, `if "soup" in ...`). Only geometric 3D
-   point-cloud factors and generic structural roles (`object`, `container`, `handle`, `button`, `switch`, `knob`) allowed.
-4. Required 3-function heuristic kernel contract: `extract_3d_factors`, `solve_grasp_plan`, `solve_place_plan`.
+   point-cloud factors, 500 Hz wrist F/T traces, and generic structural roles/classes are allowed.
+4. Required 5-function heuristic kernel contract covering 3D perception, grasping, placement, articulation,
+   and continuum fluid-slosh dynamics:
+   - `extract_3d_factors`
+   - `solve_grasp_plan`
+   - `solve_place_plan`
+   - `solve_articulation_plan`
+   - `solve_continuum_transport`
 """
 import ast
 from typing import List, Set, Tuple
@@ -64,12 +70,15 @@ FORBIDDEN_TASK_PROPER_NOUNS: Set[str] = {
     "orange_juice",
     "milk",
     "wine",
+    "ramekin",
 }
 
 REQUIRED_FUNCTIONS: Tuple[str, ...] = (
     "extract_3d_factors",
     "solve_grasp_plan",
     "solve_place_plan",
+    "solve_articulation_plan",
+    "solve_continuum_transport",
 )
 
 
@@ -111,13 +120,12 @@ class ASTNonPrivilegedGuard:
 
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 s_low = node.value.lower()
-                # Ignore module/function docstrings
                 if len(s_low) <= 48:
                     for noun in FORBIDDEN_TASK_PROPER_NOUNS:
                         if noun in s_low:
                             errors.append(
                                 f"Line {node.lineno}: forbidden task-specific proper noun `{noun}` in string literal "
-                                f"`{node.value}` — heuristics must use 3D geometry & physical roles only!"
+                                f"`{node.value}` — heuristics must use 3D geometry, F/T dynamics & physical roles only!"
                             )
 
         for req_fn in REQUIRED_FUNCTIONS:
